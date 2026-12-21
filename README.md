@@ -202,7 +202,7 @@ your truck.
 | **BATT1** | 1×2 pin header | 2S pack in: **pin 1 = +, pin 2 = GND. Not polarised!** |
 | **J4** | 1×18 header | Channel headers: **GND** row |
 | **J5** | 1×18 header | Channel headers: **+5 V** row (from your ESC's BEC) |
-| **J6** | 1×18 header | Channel headers: **signal** row |
+| **J6** | 1×18 header | Channel headers: **signal** row. CH1 to CH8 each have **two positions joined together** (in and through), then ESC and RX |
 | **J7** | 1×22 header | Light **+5 V** row, plus SPK1+ and SPK2+ |
 | **J8** | 1×22 header | Light **switched** row, plus SPK1− and SPK2− |
 | **ACC1** | 1×8 header | Accessory / I2C: the gyro plugs in here |
@@ -253,7 +253,7 @@ Pin 1 is the **square pad**.
 ### Receiver
 - **iBUS / SBUS:** one lead into the RX header. The CH headers are then free
   for servos (suspension, hydraulics…), except **CH1, which is the steering
-  input** (see [Steering](#steering)).
+  pass-through** (see [Steering](#steering)).
 - **PWM:** one lead per channel into CH1–CH8. Headers the truck reads can't be
   used as outputs.
 - The mode is **auto-detected** at power-up. If servos on the CH headers confuse
@@ -284,19 +284,22 @@ flick of the **lights switch steps beacon → hazards → off**. Switch it off a
 both go back to their normal jobs. Left at Not used, nothing changes.
 
 ### Steering
-The steering servo **stays plugged into the receiver**, whatever receiver you
-use. The board only needs to *see* the steering so it knows which way you are
-turning, for the turn signals, the steering gestures and the active suspension.
+**CH1 on the board is the steering pass-through.** Every channel header has two
+positions side by side that are joined on the board, so a signal plugged into
+one comes straight out of the other.
 
-- **CH1 on the board is the steering input, always.** Take the receiver's
-  steering channel to the board's CH1 header as well as to the servo (a Y-lead
-  does it).
+- Plug the **receiver's steering lead into one CH1 position** and the
+  **steering servo into the other**. No Y-lead needed. The servo is driven by
+  the receiver as normal, and the board listens in on the way through.
+- That is how the board knows which way you are steering, for the turn signals,
+  the steering gestures and the active suspension. It works the same on iBUS,
+  SBUS and PWM.
 - On **iBUS / SBUS**, if nothing is plugged into CH1 the board reads the
   steering from the receiver's serial signal instead.
 - *Optional, iBUS / SBUS only:* the board can drive a steering servo itself from
   a spare header, with its own end points, centre and invert. Set it under
-  SETUP → Steering Servo → **Steering Output**. Leave it **Off** when the servo
-  is on the receiver.
+  SETUP → Steering Servo → **Steering Output**. Leave it **Off** when you use
+  the pass-through.
 
 ### Lights
 The light outputs **switch the ground side** through ULN2803 drivers. Wire
