@@ -40,6 +40,8 @@ no laptop needed after the first flash.
 - [Active front suspension](#active-front-suspension)
 - [Lights](#lights)
 - [Work mode, hydraulics and the dump truck](#work-mode-hydraulics-and-the-dump-truck)
+- [The CONTROL tab: spare headers as servo outputs](#the-control-tab-spare-headers-as-servo-outputs)
+- [Remote buttons on the phone](#remote-buttons-on-the-phone)
 - [Wireless trailer](#wireless-trailer)
 - [Fuel and the battery](#fuel-and-the-battery)
 - [Sound Studio: make your own engine](#sound-studio-make-your-own-engine)
@@ -156,6 +158,14 @@ no laptop needed after the first flash.
 
 > 🚧 **The PCBWay project link goes here once it's live.**
 
+> 📏 **Measure your truck before you order.** The board is **57.5 × 77.5 mm**
+> (2.26 × 3.05 in) and 1.6 mm thick. The finished stack is a lot taller than the
+> bare board: the ESP32 module sits on top in its socket, and the pin headers,
+> servo plugs, speaker and light leads all stand up from it. Leave room at one
+> end to reach the USB-C socket and the SD card. Cut a piece of card to
+> 57.5 × 77.5 mm, sit it where the board will go with your plugs on top, and make
+> sure it fits your build before you spend the money.
+
 The board is a **4-layer, 57.5 × 77.5 mm** PCB, and the factory assembles all
 the surface-mount parts, about 60 placements on the top side only. You solder
 8 through-hole parts yourself (next section). The design files (gerbers, parts
@@ -241,8 +251,9 @@ Pin 1 is the **square pad**.
 ```
 
 ### Receiver
-- **iBUS / SBUS:** one lead into the RX header. Every CH header is then free
-  for servos (steering out, suspension, hydraulics…).
+- **iBUS / SBUS:** one lead into the RX header. The CH headers are then free
+  for servos (suspension, hydraulics…), except **CH1, which is the steering
+  input** (see [Steering](#steering)).
 - **PWM:** one lead per channel into CH1–CH8. Headers the truck reads can't be
   used as outputs.
 - The mode is **auto-detected** at power-up. If servos on the CH headers confuse
@@ -272,10 +283,20 @@ channel. While it is on, the **horn button turns the jake on and off** and each
 flick of the **lights switch steps beacon → hazards → off**. Switch it off and
 both go back to their normal jobs. Left at Not used, nothing changes.
 
-### Steering servo
-On iBUS/SBUS the board can drive the steering servo itself. Set the header and
-endpoints under SETUP → Steering Servo. On PWM, the servo stays plugged into the
-receiver.
+### Steering
+The steering servo **stays plugged into the receiver**, whatever receiver you
+use. The board only needs to *see* the steering so it knows which way you are
+turning, for the turn signals, the steering gestures and the active suspension.
+
+- **CH1 on the board is the steering input, always.** Take the receiver's
+  steering channel to the board's CH1 header as well as to the servo (a Y-lead
+  does it).
+- On **iBUS / SBUS**, if nothing is plugged into CH1 the board reads the
+  steering from the receiver's serial signal instead.
+- *Optional, iBUS / SBUS only:* the board can drive a steering servo itself from
+  a spare header, with its own end points, centre and invert. Set it under
+  SETUP → Steering Servo → **Steering Output**. Leave it **Off** when the servo
+  is on the receiver.
 
 ### Lights
 The light outputs **switch the ground side** through ULN2803 drivers. Wire
@@ -682,23 +703,92 @@ Light Test walks every channel.
 
 ## Work mode, hydraulics and the dump truck
 
-WORK → Hydraulics / PTO:
-- **Four hydraulic functions**, each on its own servo header, driven by a
-  channel of your choice (or the drive sticks while work mode is on).
-- **PTO throttle**: the engine comes up to working rpm when you operate
-  the hydraulics.
-- **Dump bed** support.
-- **Pump sound:** put `hydpump.wav` (and optionally `hydflow.wav` for relief)
-  in your sound pack and it plays with the hydraulics.
+Work mode turns up to four servos into **hydraulic cylinders**. They move like
+real hydraulics instead of snapping like servos, and the engine works for it.
+
+**How it behaves**
+- The stick sets how **fast** a function moves. Centre the stick and the
+  cylinder **holds where it is**.
+- The pump runs off the engine's PTO: **more revs, more flow**. Run several
+  functions at once and they share the flow. Raising is slower than lowering.
+- Hold a function against its end stop and it dumps over the **relief valve**:
+  pressure pins, the oil heats up and the engine lugs.
+- The cylinders stay where you left them when you leave work mode.
+
+**Setting it up** (WORK → Hydraulics / PTO)
+1. Pick the **Mode**: HIAB Crane or Dump Box.
+2. Pick the **Work mode switch**: a switch channel on your radio, the button on
+   the page, or always engaged.
+3. For each function you use (Fn 1 boom / dump box, Fn 2 slew, Fn 3 jib, Fn 4
+   winch) pick the **stick or channel** that drives it and the **CH header** its
+   servo is plugged into. Move a stick and watch the live numbers beside each
+   picker to find its channel.
+4. If a function runs backwards, turn on its **Reverse**.
+5. Press **Save**.
+
+**Dump truck:** put the dump box on its own channel (for example the right
+stick up and down) and the truck **still drives in work mode**. Rev it and the
+box comes up faster; it lowers by gravity.
+
+**Crane on the drive sticks:** a function set to the throttle or steering stick
+only works in **PARK**, because those sticks are busy when you are driving.
+
+**PWM receivers:** a header the board reads as a channel cannot also drive a
+servo, so you need spare headers for the outputs.
+
+**Gauges:** with the PTO engaged the panel shows live **pressure**, **fluid
+temperature** and each cylinder's position.
+
+**Pump sound:** put `hydpump.wav` (and optionally `hydflow.wav` for the relief)
+in your sound pack. Its level is the **Pump Volume** slider in the same panel.
+
+---
+
+## The CONTROL tab: spare headers as servo outputs
+
+Any CH header the truck is not using can drive a servo from your phone: a fifth
+wheel lock, a winch, a cab tilt, whatever you build.
+
+1. Open the **CONTROL** tab and switch a channel on.
+2. Drive the servo with the **arrows**. Hold an arrow to keep it moving; tap the
+   number to centre it.
+3. **Save** keeps the positions; **Defaults** puts everything back.
+
+On a **PWM receiver** the headers the truck reads are locked, and the page tells
+you which ones are free.
+
+---
+
+## Remote buttons on the phone
+
+WORK → Wireless Trailer & Buttons has a set of buttons that work the truck
+without the transmitter: **HORN** (hold it), **LIGHTS**, **ENGINE** start and
+stop, **JAKE**, and **REFUEL** for when the tank runs dry.
 
 ---
 
 ## Wireless trailer
 
-The board talks **ESP-NOW** to a wireless trailer controller using the
-**DIYGuy999 trailer protocol** (`wirelessTrailerESP32web`): trailer lights
-follow the truck, and the landing legs can be driven from the remote.
-Set it up under WORK → Wireless Trailer & Buttons.
+The board talks to a wireless trailer controller over **ESP-NOW**, using
+**TheDIYGuy999's trailer protocol** (his `wirelessTrailerESP32web` board), so a
+trailer built for his sound board works with this one.
+
+**Pairing** (WORK → Wireless Trailer & Buttons)
+1. There is no pairing button in his system: the trailer board's **MAC address
+   is the pairing**. Find it on the trailer board's own Wi-Fi page. His default
+   is `FE:49:01:00:00:01`.
+2. Turn on **Wireless trailer**, type the MAC into **Trailer MAC** and press
+   **SAVE**.
+3. Power the trailer. Both boards talk on **Wi-Fi channel 1**.
+
+**What it does**
+- **Trailer lights follow the truck:** tail, brake, side, reverse, indicators
+  and beacon mirror the truck's. There is a switch for it.
+- **Legs and ramps:** LEGS UP / DOWN and RAMPS UP / DOWN run while you **hold**
+  the button and stop when you let go.
+- **TRAILER LIGHT TEST** walks the trailer's lights so you can check the wiring.
+- **Trailer air hookup sound:** an air rush when the trailer link comes up. Its
+  volume is the Trailer Coupling slider on the SOUND tab.
 
 ---
 

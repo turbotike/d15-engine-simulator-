@@ -568,7 +568,7 @@ const sections = [
    {key:'volCoupling',label:'Trailer Coupling',min:0,max:2,step:0.05,desc:'Air/clunk when hitching or unhitching a trailer'}
  ]},
  { id:'steering', icon:'&#x21AA;', title:'Steering Servo', settings:[
-   {key:'steerOut',label:'Steering Output',min:0,max:8,step:1,opts:['Off (servo on the receiver)','CH1 header','CH2 header','CH3 header','CH4 header','CH5 header','CH6 header','CH7 header','CH8 header'],desc:'iBUS / SBUS receivers only: the board drives the steering servo from this header. With a PWM receiver plug the servo into the receiver and leave this Off.'},
+   {key:'steerOut',label:'Steering Output',min:0,max:8,step:1,opts:['Off (servo on the receiver)','CH1 header','CH2 header','CH3 header','CH4 header','CH5 header','CH6 header','CH7 header','CH8 header'],desc:'Leave this Off when the steering servo is plugged into the receiver - the normal setup, where the board just reads the steering on its CH1 header. iBUS / SBUS only: pick a header here and the board drives a steering servo from it, using the end points below.'},
    {key:'steerMin',label:'Left Endpoint',min:800,max:1500,step:5,unit:'us',desc:'Servo pulse at full left lock - back it off before the linkage binds'},
    {key:'steerCtr',label:'Center',min:1300,max:1700,step:5,unit:'us',desc:'Straight-ahead trim'},
    {key:'steerMax',label:'Right Endpoint',min:1500,max:2200,step:5,unit:'us',desc:'Servo pulse at full right lock'}
