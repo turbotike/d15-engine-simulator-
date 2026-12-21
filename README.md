@@ -108,7 +108,7 @@ no laptop needed after the first flash.
   holding the steering, and hazards by a steering gesture.
 - **Upgradeable parts:** rods, pistons, turbo, intercooler and injectors, three tiers
   each. **The parts decide the horsepower**: about 600 hp stock, 1500 hp on
-  the middle parts and 3000 hp on the top parts.
+  the middle parts and 3000+ hp on the top parts.
 - **Tuning** in real Cat units: fuel in mm³ per stroke, timing in °BTDC, eight rpm
   bands, a wastegate, and a **dyno cell** that pulls the engine and tells you why it
   failed.
@@ -446,7 +446,7 @@ Dyno on a stock tune:
 |---|---|
 | All stock | ~600 hp |
 | All middle | ~1500 hp |
-| All top | ~3000 hp |
+| All top | 3000+ hp |
 | Big injectors, stock turbo | ~1080 hp, black smoke, **melts the pistons** |
 | 3000 hp build on middle rods | **Throws a rod** |
 
@@ -569,7 +569,7 @@ TUNE → Race Mode:
 4. The **clutch release** time feeds the clutch in over your chosen seconds.
 5. The **time slip** shows 60 ft, quarter mile and trap speed.
 
-Power comes from your parts and tune. Fit the top tier for the 3000 hp class.
+Power comes from your parts and tune. Fit the top tier for the 3000+ hp class.
 
 **How the real truck goes:** in race mode the ESC follows the sim's speed, and
 **full throttle is the race truck's geared top speed**: redline in your top race

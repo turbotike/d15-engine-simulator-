@@ -1045,7 +1045,7 @@ function ensureTuneReset(){
    pg.appendChild(row);});
   body.appendChild(pg);
   var pdesc=document.createElement('div');pdesc.className='setting-desc';pdesc.style.marginTop='6px';
-  pdesc.textContent='Each tier is rated for a power level: stock ~600 hp, middle ~1500 hp, top ~3000 hp. The build makes what its weakest link allows - big injectors need the turbo and intercooler to burn the fuel (or it smokes and melts the pistons), and boost needs the rods. Big-plunger injectors bring the lope and the limiter pops.';
+  pdesc.textContent='Each tier is rated for a power level: stock ~600 hp, middle ~1500 hp, top 3000+ hp. The build makes what its weakest link allows - big injectors need the turbo and intercooler to burn the fuel (or it smokes and melts the pistons), and boost needs the rods. Big-plunger injectors bring the lope and the limiter pops.';
   body.appendChild(pdesc);
   q('/cmd?action=PARTS').then(function(r){return r.text();}).then(function(x){
    var v=(x.split(';')[0].split(':')[1]||'').split(',');
