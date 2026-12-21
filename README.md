@@ -336,6 +336,7 @@ packs/rclc/
   (optional) hydpump.wav hydflow.wav    work-mode pump + relief loops
   (optional) danger.wav                 played once when the battery cut-off hits
   (optional) lopeidle.wav               a real recording of the engine loping at idle
+  bang.wav             the engine blowing up (swap in your own, or delete it for none)
 ```
 All WAVs: **16-bit PCM, mono, 44.1 kHz**. `manifest.txt` looks like:
 ```
@@ -529,7 +530,8 @@ Post your dyno sheet and your build. No sheet, no record.
 
 ### Health and the rebuild
 The engine takes **four strikes**. Each time you overheat a piston or overload a
-rod it loses a quarter of its health and keeps running; the fourth one kills it.
+rod it loses a quarter of its health and keeps running; the fourth one kills it
+with a bang (`bang.wav` in the sound pack).
 Engine health is on the TUNE tab. **REBUILD ENGINE** opens
 the overhaul mini-game on real C15 photos. Do it yourself (your hands decide the
 result) or pay for a professional rebuild to 100%.
@@ -737,7 +739,7 @@ Calibration. On USB alone the protection is off.
    the real rpm**, finds the steadiest stretch and cuts a clean loop on whole
    firing cycles.
 3. **Play** it the way the board will, with a simulated throttle.
-4. Add the extras: start, stop, jake, horn, air, and a lope-idle recording if
+4. Add the extras: start, stop, jake, horn, air, a blow-up bang, and a lope-idle recording if
    you have one (see [the lope track](#optional-lope-track-lopeidlewav)).
 5. **Save to SD card**: pick the card and it writes `packs/rclc/`. Any pack
    already there is backed up first as `packs/rclc_backup_<date>`.

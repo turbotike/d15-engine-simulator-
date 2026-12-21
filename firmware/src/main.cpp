@@ -1153,16 +1153,19 @@ void loop() {
     // takeMeltEvent() had no caller anywhere in the tree. Read it before the
     // stop trigger so a meltdown can be told apart from a normal key-off.
     bool melted = Engine.takeMeltEvent();
-#if HAVE_BANG
     // THE BANG (Mat 2026-12-16: "add a baked in bang or something so you know it
-    // just blew up"). A real recording, in its own slot so the wind-down still
-    // plays under it.
-    if (melted) {
-        static Layer bang; bang.data = (int16_t *)BANG_PCM; bang.len = BANG_LEN; bang.rate = BANG_RATE;
-        EngAudio.playShot(&bang, 4.0f, DC_SHOT_FIRE);
+    // just blew up"). A real recording, in its own slot. 2026-12-20: bang.wav in
+    // the sound pack comes first, so any pack can bring its own; a build with
+    // BangClip.h baked in falls back to that.
+    const bool haveBang = Pack.shBang.ok() || HAVE_BANG;
+    if (melted && haveBang) {
+        if (Pack.shBang.ok()) EngAudio.playShot(&Pack.shBang, 4.0f, DC_SHOT_FIRE);
+#if HAVE_BANG
+        else { static Layer bang; bang.data = (int16_t *)BANG_PCM; bang.len = BANG_LEN; bang.rate = BANG_RATE;
+               EngAudio.playShot(&bang, 4.0f, DC_SHOT_FIRE); }
+#endif
         Serial.println("[engine] BANG - it blew up");
     }
-#endif
     // A BLOWN ENGINE STILL CRANKS, IT JUST NEVER FIRES. Engine.start() refuses a
     // dead engine, so flipping the start switch did nothing at all - no sound,
     // no clue why (Mat: "you cant crank it, it should just loop the starter").
@@ -1187,7 +1190,7 @@ void loop() {
         // bang exists. It went in at 26x into the same soft clipper, which buried
         // the bang for the first second (Mat: "the blowup effect didnt play till
         // like a second after"). The bang IS the death now.
-        if (!(melted && HAVE_BANG))
+        if (!(melted && haveBang))
         EngAudio.playShot(&Pack.shStop,
                           Cfg.volShutdown * (melted ? 26.00f : 18.00f), DC_SHOT_ENG);
         tickHeat = 1.0f; tickTimer = 1.6f;   // first tick lands inside stop.wav

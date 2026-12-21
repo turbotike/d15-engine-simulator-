@@ -79,6 +79,7 @@ public:
     // the clip played when the battery protection cuts in. A build with them
     // baked in (HydSamples.h / DangerClip.h present) uses the card's copy first.
     Layer hydPump, hydFlow, shDanger;
+    Layer shBang;                          // optional bang.wav: the engine blowing up
 
     // OPTIONAL LOPE TRACK (2026-12-20): lopeidle.wav in the pack folder - a real
     // recording of THIS engine loping at idle, 16-bit WAV, a few seconds or

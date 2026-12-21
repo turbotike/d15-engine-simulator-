@@ -32,7 +32,7 @@ void SoundPack::release() {
     auto fl = [](Layer &l) { l.data = nullptr; l.dataR = nullptr; l.len = 0; };
     fl(idle); fl(horn); fl(air); fl(turbo); fl(lope);
     for (int i = 0; i < DC_MAX_LAYERS; i++) { fl(eng[i]); fl(coast[i]); fl(pull[i]); fl(jake[i]); }
-    fl(shStart); fl(shStop); fl(shStarter); fl(shCrank); fl(shFireup); fl(shBov); fl(shAirDry); fl(shPbOn); fl(shPbOff); fl(hydPump); fl(hydFlow); fl(shDanger);
+    fl(shStart); fl(shStop); fl(shStarter); fl(shCrank); fl(shFireup); fl(shBov); fl(shAirDry); fl(shPbOn); fl(shPbOff); fl(hydPump); fl(hydFlow); fl(shDanger); fl(shBang);
     for (int i = 0; i < 3; i++) fl(shTick[i]);
     nTick = 0;
     nLopeCut = 0; fl(lopeIdle);            // count first: the audio task checks it before the pointer
@@ -528,6 +528,8 @@ bool SoundPack::loadFromSD(const char *packName) {
     loadWav(dir, "hydpump.wav",   hydPump,  0);   // optional: WORK-mode pump loop
     loadWav(dir, "hydflow.wav",   hydFlow,  0);   // optional: relief / flow loop
     loadWav(dir, "danger.wav",    shDanger, 0);   // optional: battery cut-off clip
+    if (SD_MMC.exists((String(dir) + "/bang.wav").c_str()))
+        loadWav(dir, "bang.wav",  shBang,   0);   // optional: the engine blowing up
     if (!lopeIdle.ok() && SD_MMC.exists((String(dir) + "/lopeidle.wav").c_str()))
         loadWav(dir, "lopeidle.wav", lopeIdle, 0);   // optional: real lope-idle recording
     { const char *tk[3] = { "tick1.wav", "tick2.wav", "tick3.wav" };
