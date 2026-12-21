@@ -15,5 +15,5 @@ coast 1014.3 exh1000.wav
 coast 1335.4 exh1300.wav
 coast 1584.5 exh1500.wav
 coast 1902.1 exh1800.wav
-jake 1696.6 jake.wav
+jake 1696.5 jake.wav
 turbo turbo.wav

@@ -119,7 +119,7 @@ details.adv label{display:flex;gap:8px;align-items:flex-start;font-size:14px;mar
 
       <section class="card">
         <h2><span class="n">3</span>Extras</h2>
-        <div class="drop" id="xdrop"><b>Drop start, shutdown, jake, horn and air-brake recordings here</b><label class="btn">Choose files<input id="xpick" type="file" accept="audio/*,video/*,.wav" multiple hidden></label></div>
+        <div class="drop" id="xdrop"><b>Drop start, shutdown, jake, horn, air-brake and lope-idle recordings here</b><label class="btn">Choose files<input id="xpick" type="file" accept="audio/*,video/*,.wav" multiple hidden></label></div>
         <div class="list" id="xlist"></div>
       </section>
 
@@ -292,8 +292,8 @@ document.getElementById("etype").addEventListener("change",()=>{ /* re-measure e
 });
 
 // ---------------------------------------------------------------- extras
-const XJOBS=[["start","Engine start"],["stop","Engine shutdown"],["jake","Jake brake"],["horn","Horn"],["air","Air brake"],["airdry","Air dryer"],["pbrakeon","Park brake on"],["pbrakeoff","Park brake off"],["ignore","Don't use"]];
-function guessX(n){n=n.toLowerCase(); if(/start/.test(n))return"start"; if(/shut|stop|off/.test(n))return"stop"; if(/jake|brake.?eng|engine.?brake/.test(n))return"jake"; if(/horn/.test(n))return"horn"; if(/dry/.test(n))return"airdry"; if(/air|brake/.test(n))return"air"; return"start";}
+const XJOBS=[["start","Engine start"],["stop","Engine shutdown"],["jake","Jake brake"],["horn","Horn"],["air","Air brake"],["airdry","Air dryer"],["pbrakeon","Park brake on"],["pbrakeoff","Park brake off"],["lopeidle","Lope idle (loping engine at idle)"],["ignore","Don't use"]];
+function guessX(n){n=n.toLowerCase(); if(/lope/.test(n))return"lopeidle"; if(/start/.test(n))return"start"; if(/shut|stop|off/.test(n))return"stop"; if(/jake|brake.?eng|engine.?brake/.test(n))return"jake"; if(/horn/.test(n))return"horn"; if(/dry/.test(n))return"airdry"; if(/air|brake/.test(n))return"air"; return"start";}
 async function loadExtras(list){
   for(const f of list){ try{ const buf=await decoder.decodeAudioData(await f.arrayBuffer()); const x=mono(buf), role=guessX(f.name);
     let rpm=0, loop=null; if(role==="jake"){ const an=analyseHold(x,1800); rpm=an.rpm?Math.round(an.rpm):1800;
@@ -321,10 +321,12 @@ document.getElementById("xpick").addEventListener("change",e=>loadExtras([...e.t
 // ---------------------------------------------------------------- the list for Mat
 // ---------------------------------------------------------------- building the pack (same format the board reads)
 // /packs/rclc/manifest.txt:  name / eng <rpm> <file> / coast <rpm> <file> / jake <rpm> <file> / horn / air
-// start.wav stop.wav airdry.wav pbrakeon.wav pbrakeoff.wav are found by FILE NAME.
+// start.wav stop.wav airdry.wav pbrakeon.wav pbrakeoff.wav lopeidle.wav are found by FILE NAME.
+// lopeidle.wav (optional) = a real recording of the engine LOPING at idle; the board cuts it into
+// swells and replays them in a random order while a big-injector engine lopes. Not heard in the simulator here.
 // The board needs at least one `coast` rung: with both rows filled the engine row is
 // `eng` and the exhaust row is `coast` (the C15 layout); with one row, it is `coast`.
-const FIXED={start:"start.wav",stop:"stop.wav",airdry:"airdry.wav",pbrakeon:"pbrakeon.wav",pbrakeoff:"pbrakeoff.wav"};
+const FIXED={start:"start.wav",stop:"stop.wav",airdry:"airdry.wav",pbrakeon:"pbrakeon.wav",pbrakeoff:"pbrakeoff.wav",lopeidle:"lopeidle.wav"};
 function packPlan(){
   const name=document.getElementById("ename").value.trim()||"My truck";
   const rows=ROWS.map(R=>({R,cells:HOLDS.map((H,ci)=>({H,c:grid[R.key][ci]})).filter(x=>x.c&&x.c.buf&&x.c.rpm)}));

@@ -7,3 +7,5 @@ firmware/src/WebAssets.h
 # optional baked-in sounds - not part of the public repo (see README > Building from source)
 firmware/src/HydSamples.h
 firmware/src/DangerClip.h
+firmware/src/LopeGrains.h
+firmware/src/BangClip.h

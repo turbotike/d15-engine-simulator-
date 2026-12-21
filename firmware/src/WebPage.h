@@ -543,6 +543,19 @@ const sections = [
  { id:'volumes', icon:'&#x1F50A;', title:'Sound Volumes', settings:[
    
    
+   {key:'volEngine',label:'Engine',min:0,max:2,step:0.05,group:'Engine',desc:'The engine itself, idle to redline'},
+   {key:'volExhaust',label:'Exhaust',min:0,max:2,step:0.05,desc:'Exhaust note under load and on the overrun'},
+   {key:'volIdle',label:'Idle',min:0,max:2,step:0.05,desc:'The engine at idle only. Fades out as the revs come up.'},
+   {key:'volLope',label:'Lope Idle',min:0,max:2,step:0.05,desc:'The big-cam lope at idle'},
+   {key:'volJake',label:'Jake Brake',min:0,max:2,step:0.05,desc:'Engine brake bark'},
+   {key:'turboLevel',label:'Turbo Whistle',min:0,max:2,step:0.02,desc:'Turbo whine and spool'},
+   {key:'audioWhoosh',label:'Intake Whoosh',min:0,max:1.5,step:0.05,desc:'Rush of intake air under boost'},
+   {key:'audioKnock',label:'Diesel Knock',min:0,max:1.5,step:0.05,desc:'Injection clatter'},
+   {key:'volBov',label:'Blow-off',min:0,max:2,step:0.05,desc:'Turbo blow-off when you lift'},
+   {key:'volTick',label:'Cooling Tick',min:0,max:2,step:0.05,desc:'Hot metal ticking after shutdown'},
+   {key:'volHydPump',label:'Hydraulic Pump',min:0,max:2,step:0.05,desc:'Pump whine in work mode'},
+   {key:'volLowAir',label:'Low Air Warning',min:0,max:2,step:0.05,group:'Warnings',desc:'Buzzer while the air tanks are low'},
+   {key:'volLowBatt',label:'Low Battery Warning',min:0,max:2,step:0.05,desc:'The clip that plays when the pack is empty'},
    {key:'volStartup',label:'Engine Startup',min:0,max:2,step:0.05,group:'Engine',desc:'Cranking sound when you flip the start switch'},
    {key:'volShutdown',label:'Engine Shutdown',min:0,max:2,step:0.05,desc:'Wind-down when killed'},
    {key:'volHorn',label:'Air Horn',min:0,max:2,step:0.05,group:'Effects',desc:'Big rig air horn'},
@@ -562,7 +575,18 @@ const sections = [
  ], toggles:[
    {key:'steerInv',label:'Invert Steering',desc:'Flip left/right if the linkage runs backwards'}
  ]},
- { id:'gears', icon:'&#x1F39A;', title:'Gear & Channel PWM', settings:[
+ { id:'rxesc', icon:'&#x1F4E1;', title:'Receiver, Throttle & Motor', settings:[
+   {key:'rcProto',label:'Receiver Type',min:0,max:4,step:1,opts:['Auto detect','iBUS (FlySky)','SBUS (Radiolink, FrSky, Futaba)','SBUS not inverted','PWM (one wire per channel)'],group:'Receiver',desc:'Pick your receiver and it stays locked to that - servos or other plugs on the CH headers cannot switch it. Changes at once; press Save to keep it. The RX pill at the top shows what is running.'},
+   {key:'thrCenter',label:'Throttle Neutral',min:1300,max:1700,step:1,unit:' us',group:'Throttle',desc:'Where your throttle sits when you let go. Easiest: let go of the throttle and press SET NEUTRAL below.'},
+   {info:'<div class="btn load" style="margin:0 0 6px" onclick="thrCal()">SET NEUTRAL (throttle released)</div><div>Throttle channel now: <b id="thrLive">--</b></div>'},
+   {key:'thrDead',label:'Neutral Deadband',min:5,max:150,step:5,unit:' us',desc:'How far the throttle has to move off neutral before it counts. Raise it if the truck creeps or the brake lights flicker with your hands off.'},
+   {key:'escStart',label:'Motor Start Point',min:20,max:250,step:5,unit:' us',group:'Motor (ESC)',desc:'How much signal the ESC gets the moment the truck starts to move. Too low and the engine revs up before the wheels turn; too high and it jumps off the line. Raise it until the truck creeps as soon as the sim does. Stock is 55; a brushed 80T usually wants more.'},
+   {key:'escKick',label:'Start Kick',min:0,max:200,step:5,unit:' us',desc:'Extra shove on top of the start point, only when pulling away from a dead stop, to break a brushed motor loose. 0 = off.'},
+   {key:'escKickMs',label:'Kick Length',min:0,max:400,step:10,unit:' ms',desc:'How long the kick lasts before it settles back to normal.'},
+   {key:'speedMatch',label:'Truck Speed Match',min:50,max:400,step:10,unit:'%',desc:'How fast the real truck goes for the same engine sound. Raise it if the truck crawls while the engine is already up through the gears; lower it if the truck runs ahead of the sound. 100 = stock. At 200 the motor is flat out by about 32 mph on the gauge.'},
+   {key:'raceSpeedMatch',label:'Race Mode Speed Match',min:50,max:600,step:10,unit:'%',desc:'Same thing, but only in RACE mode. Race mode spreads the motor over a much higher top speed, so a slow motor needs a lot more here - try 300 and work from there.'}
+ ]},
+ { id:'gears', icon:'&#x1F39A;', title:'Gear, Horn & Light Switch Points', settings:[
    {key:'pwmGearPark',label:'Gear PARK PWM',min:900,max:1400,step:10,unit:'',desc:'Stick PWM for PARK'},
    {key:'pwmGearForward',label:'Gear FORWARD PWM',min:1600,max:2100,step:10,unit:'',desc:'Stick PWM for FORWARD'},
    {key:'pwmGearHysteresis',label:'Gear Hysteresis',min:20,max:200,step:10,unit:'',desc:'Hysteresis around boundaries'},
@@ -570,7 +594,7 @@ const sections = [
    {key:'pwmHornLow',label:'Horn LOW (City)',min:900,max:1500,step:10,unit:'',desc:'CH6 threshold for city horn'},
    {key:'pwmLightsOn',label:'Lights Switch ON',min:1200,max:1800,step:10,unit:'',desc:'CH8 threshold for lights ON'}
  ]},
- { id:'lbright', icon:'&#x1F4A1;', title:'Light Brightness', settings:[
+ { id:'lbright', icon:'&#x1F4A1;', title:'Light Brightness & Outputs', settings:[
    {key:'lightBrightnessHead',label:'Headlights',min:0,max:255,step:5,desc:'Main headlights'},
    {key:'lightBrightnessTail',label:'Tail Running',min:0,max:255,step:5,desc:'Dim tails when running'},
    {key:'lightBrightnessBrake',label:'Brake Light Max',min:50,max:255,step:5,desc:'Tails during braking'},
@@ -587,13 +611,14 @@ const sections = [
  ], toggles:[
    {key:'combinedRearLights',label:'American Combined Rear',desc:'L/R indicators double as tail/brake'}
  ]},
- { id:'turnsig', icon:'&#x21B0;', title:'Steering-Hold Turn Signals', settings:[
-   {key:'steerSignalThreshold',label:'Activation Threshold',min:200,max:500,step:10,unit:'us',desc:'How far off-center to trigger'},
+ { id:'turnsig', icon:'&#x21B0;', title:'Turn Signals', settings:[
+   {key:'steerSignalThreshold',label:'Activation Threshold',min:40,max:500,step:10,unit:'us',desc:'How far off-center to trigger'},
    {key:'steerSignalHoldMs',label:'Hold Time',min:200,max:2000,step:50,unit:'ms',desc:'Hold lock before blinker latches'}
  ], toggles:[
-   {key:'steerSignalEnabled',label:'Steering Signals & Gestures',desc:'Hold full lock to flash that turn signal. Tap full-right 3x = 4-way hazards on/off; tap full-left 3x = cycle lights.'}
+   {key:'steerSignalEnabled',label:'Steering Signals & Gestures',desc:'Hold full lock to flash that turn signal. Tap full-right 3x = 4-way hazards on/off; tap full-left 3x = cycle lights.'},
+   {key:'sigRev',label:'Swap Left / Right Signals',desc:'Turn this on if steering left flashes the right signal.'}
  ]},
- { id:'enginesim', icon:'&#x1F69B;', title:'Simulated Engine & Load', settings:[
+ { id:'enginesim', icon:'&#x1F69B;', title:'Truck Load & Driving Feel', settings:[
    {key:'trailerLoad',label:'Trailer Load',min:0,max:3,step:1,desc:'What the truck is hauling. Heavier loads pull slower, lug harder and rev higher through the gears.'},
    {key:'fullStopTime',label:'Full Stop Time',min:0,max:3,step:0.1,unit:' s',desc:'How many seconds FULL brakes take to stop the truck from the speed it was doing. 0 = instant stop. Lighter braking adds up to 2 s so a dab is never a slam. The clutch goes in below 10 mph so the engine drops to idle.'},
    {key:'throttleExpo',label:'Throttle Expo',min:0,max:100,step:5,unit:'%',desc:'Softens the low end of a spring-center trigger so light pulls give fine throttle control (and it will not rev away). 0 = linear, 100 = full cubic.'},
@@ -708,6 +733,11 @@ function onSlider(key,val){currentValues[key]=parseFloat(val);var s=findSetting(
 function onToggle(key,ck){q('/set?key='+key+'&val='+(ck?1:0)).catch(function(){});}
 function toggleSection(id){var el=document.getElementById('sec_'+id);if(el)el.classList.toggle('collapsed');}
 function sendCmd(a){q('/cmd?action='+a).catch(function(){});}
+function thrCal(){q('/cmd?action=THR_CAL').then(function(r){return r.text();}).then(function(t){var p=t.split(':');
+ if(p[1]==='1'){currentValues.thrCenter=+p[2];var e=document.getElementById('sl_thrCenter');if(e){e.value=p[2];paintRange(e);}
+  var v=document.getElementById('val_thrCenter');if(v)v.textContent=p[2]+' us';toast('Neutral set to '+p[2]+' us. Now pull FULL throttle and FULL brake once, then press Save');}
+ else if(p[2]==='no radio')toast('No radio signal - turn the transmitter on');
+ else toast('Throttle reads '+p[2]+' us - let go of it first');}).catch(function(){toast('No answer from the truck');});}
 // ---- wireless trailer ----
 function trSet(qs){q('/trailer?'+qs).then(function(r){return r.json();}).then(function(j){trShow(j);if(!j.err)toast('Trailer saved');}).catch(function(){toast('No answer from the truck');});}
 function trShow(j){if(!j)return;var c=document.getElementById('tg_trOn');if(c)c.checked=!!j.on;
@@ -734,10 +764,34 @@ function ltActive(){var b=document.getElementById('ltBadge');b.textContent='ACTI
 var PAGEMAP={pgMaster:'sound',pgDash:'dash',sec_dyno:'tune',
  sec_tune:'tune',sec_enginesim:'tune',sec_misc:'tune',
  sec_volumes:'sound',sec_fades:'sound',
- sec_steering:'tune',sec_gears:'tune',sec_lbright:'tune',sec_turnsig:'tune',sec_lighttest:'tune',
+ sec_steering:'setup',sec_gears:'setup',sec_lbright:'setup',sec_turnsig:'setup',sec_lighttest:'setup',
  sec_hyd:'work',sec_trailer:'work',
- sec_rcmap:'setup',sec_gyro:'setup',sec_susp:'setup',sec_battery:'setup',pgActions:'setup',pgControl:'control'};
+ sec_rcmap:'setup',sec_rxesc:'setup',sec_gyro:'setup',sec_susp:'setup',sec_battery:'setup',pgActions:'setup',pgControl:'control'};
 var curPage=localStorage.getItem('dcPage')||'dash';
+// ---------------- LAYOUT (2026-12-19, Mat: "organize all the settings") ----------------
+// TUNE is the engine only. Everything you set once when you build the truck lives in
+// SETUP, grouped under headings in the order you would do it. The sections come from
+// two places (the static HTML and buildUI), so they are moved into one container here.
+var ORG=[['tune','',['tune','dyno','enginesim','misc']],
+ ['setup','RADIO',['rcmap','rxesc','gears']],
+ ['setup','STEERING',['steering','turnsig']],
+ ['setup','LIGHTS',['lbright','lighttest']],
+ ['setup','TRUCK',['battery','gyro','susp']]];
+var ORG_STATIC={rcmap:1,lighttest:1,gyro:1,susp:1,dyno:1};
+function orgBox(){var o=document.getElementById('org');if(o)return o;var app=document.getElementById('app');if(!app)return null;
+ o=document.createElement('div');o.id='org';app.parentNode.insertBefore(o,app.nextSibling);return o;}
+function orgPurge(){var o=document.getElementById('org');if(!o)return;
+ [].slice.call(o.children).forEach(function(c){var id=(c.id||'').replace('sec_','');if(!ORG_STATIC[id])c.remove();});}
+function orgArrange(){var o=orgBox();if(!o)return;
+ ORG.forEach(function(g){
+  if(g[1]){var h=document.createElement('div');h.id='orgH_'+g[1];h.className='orgH';h.textContent=g[1];
+   h.style.cssText='margin:18px 4px 6px;font-size:.72rem;font-weight:800;letter-spacing:.14em;opacity:.6';
+   PAGEMAP[h.id]=g[0];o.appendChild(h);}
+  g[2].forEach(function(id){var e=document.getElementById('sec_'+id);if(e){PAGEMAP['sec_'+id]=g[0];o.appendChild(e);}});});
+ // the Save bar goes under everything, and shows on every tab that has settings
+ var a=document.getElementById('pgActions'),last=document.getElementById('sec_hyd');
+ if(a&&last&&last.parentNode)last.parentNode.appendChild(a);}
+(function(){var _bu=buildUI;buildUI=function(){orgPurge();_bu.apply(this,arguments);orgArrange();};})();
 // ---------------- CONTROL tab ----------------
 // One row per CH header. Tap an arrow = 10 us, hold = repeats and speeds up.
 // Moves are coalesced per channel: only the latest position is ever in
@@ -789,6 +843,7 @@ function ctlLoad(){ctlBuild();q('/servo').then(function(r){return r.json();}).th
 function setPage(p){curPage=p;if(p==='control')ctlLoad();try{localStorage.setItem('dcPage',p);}catch(e){}
  for(var id in PAGEMAP){var el=document.getElementById(id);if(el)el.style.display=(PAGEMAP[id]===p)?'':'none';}
  document.querySelectorAll('#tabbar button').forEach(function(b){b.classList.toggle('on',b.dataset.pg===p);});
+ var sv=document.getElementById('pgActions');if(sv)sv.style.display=(p==='dash'||p==='control')?'none':'';
  window.scrollTo(0,0);}
 document.addEventListener('DOMContentLoaded',function(){
  document.querySelectorAll('#tabbar button').forEach(function(b){b.onclick=function(){setPage(b.dataset.pg);};});
@@ -867,6 +922,7 @@ function ttStep(dir){
  ttPaint();}
 function ensureDynoLast(){
  var w=document.querySelector('.wrap'),dy=document.getElementById('sec_dyno');
+ if(typeof orgArrange==='function'&&document.getElementById('org'))return;   // the layout code places it now
  if(w&&dy&&w.lastElementChild!==dy)w.appendChild(dy);}
 function ensureTuneTable(){
  var body=document.querySelector('#sec_tune .section-body');
@@ -1364,6 +1420,11 @@ function updateDashboard(){if(window._dashBusy)return;window._dashBusy=1;q('/sta
    e2=document.getElementById('hyTmpBar');if(e2)e2.style.width=Math.max(0,Math.min(100,(d.hydTemp-75)/1.65))+'%';
    if(d.hydPos)for(var i3=0;i3<4;i3++){e2=document.getElementById('hyPos'+i3);if(e2)e2.style.width=d.hydPos[i3]+'%';}}}
  var rx=document.getElementById('rx');rx.textContent='RX: '+(d.proto?d.proto.toUpperCase():(d.ibus?'iBUS':'PWM'));
+ var tl=document.getElementById('thrLive');if(tl&&d.rx&&currentValues.chThrottle!==undefined){var tu=d.rx[parseInt(currentValues.chThrottle)];
+  var tc=+currentValues.thrCenter||1500,tdb=+currentValues.thrDead||30,tw='';
+  if(tu){var up=tu-(tc+tdb),dn=(tc-tdb)-tu;
+   tw=up>0?' = THROTTLE '+Math.min(100,Math.round(up/(500-tdb)*100))+'%':(dn>0?' = BRAKE '+Math.min(100,Math.round(dn/380*100))+'%':' = neutral');}
+  tl.textContent=tu?tu+' us'+tw:'--';tl.style.color=(tw&&tw!==' = neutral')?'#ffb020':'';}
  // In PWM the steering is pass-through (no ESP32 servo), so hide its unused settings.
 
  // Sim-engine load/top-speed only exist on the simulated-engine build.
@@ -1564,7 +1625,10 @@ function openRebuild(){
  (function fr(){if(!SH.on)return;SH.t+=1/60;SH.pulse=0.5+0.5*Math.sin(SH.t*3.1);shDraw();SH.raf=requestAnimationFrame(fr);})();}
 
 function shExit(){SH.on=false;cancelAnimationFrame(SH.raf);
- var o=document.getElementById('shOv');if(o)o.remove();}
+ var o=document.getElementById('shOv');
+ // keep an invisible shield up for a moment: the tap that closed this screen was
+ // landing on the part button underneath (Mat 2026-12-19)
+ if(o){o.id='shOvGone';o.style.opacity='0';setTimeout(function(){o.remove();},450);}}
 function shSize(){if(!SH.cv)return;var d=Math.min(2,window.devicePixelRatio||1);
  SH.W=SH.cv.clientWidth=window.innerWidth;SH.H=SH.cv.clientHeight=window.innerHeight;
  SH.cv.width=SH.W*d;SH.cv.height=SH.H*d;SH.x.setTransform(d,0,0,d,0,0);SH.x.imageSmoothingEnabled=false;}
@@ -1746,11 +1810,13 @@ if(location.search.indexOf('shop=1')>=0)setTimeout(function(){try{openRebuild();
 <script>
 (function(){
  var RCFN=[['chEngine','Engine on/off'],['chGear','Gear select'],['chThrottle','Throttle / brake'],
-  ['chSteer','Steering'],['chBrake','Brake'],['chLights','Lights'],
-  ['chHorn','Horn'],['chJake','Jake brake'],['chAux','Aux']];
+  ['chSteer','Steering'],['chLights','Lights'],
+  ['chHorn','Horn'],['chJake','Jake brake'],['chAux','Beacon / hazards (3-position)'],
+  ['chShift','Shift switch (horn = jake, lights = beacon / hazards)']];
  function build(){var el=document.getElementById('rcmapRows');if(!el||el.dataset.built)return;
   var h='';RCFN.forEach(function(f){var o='';
-   for(var c=0;c<16;c++)o+='<option value="'+c+'">Channel '+(c+1)+'</option>';
+   o+='<option value="16">Not used</option>';
+   for(var c=0;c<8;c++)o+='<option value="'+c+'">Channel '+(c+1)+'</option>';
    h+='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #ffffff0f">'+
       '<span style="font-size:.86rem">'+f[1]+'</span>'+
       '<select id="rc_'+f[0]+'" style="background:#0e1218;color:inherit;border:1px solid #ffffff22;border-radius:7px;padding:6px 8px;font:inherit">'+o+'</select></div>';});

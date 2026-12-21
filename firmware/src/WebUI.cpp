@@ -2,6 +2,7 @@
 //  WebUI.cpp - AP + dash + tuning, served by the S3
 // =============================================================================
 #include "WebUI.h"
+#include <Preferences.h>
 #include "Config.h"
 #include "Settings.h"
 #include "EngineSim.h"
@@ -169,7 +170,7 @@ static const int NKNOB = sizeof(KNOBS) / sizeof(KNOBS[0]);
 // and its magic carries the row COUNT, so rows appended later load as their
 // defaults instead of reading whatever bytes follow - no reset needed when the
 // table grows. APPEND ONLY. Room for 49 rows.
-static float g_retiredKnob[4] = {0, 0, 0, 0};   // placeholders for removed settings
+static float g_retiredKnob[8] = {0, 0, 0, 0, 0, 0, 0, 0};   // placeholders for removed settings
 static Knob KNOBS2[] = {
     { "trailerSync",        &Cfg.trailerSync,  0.0f,    1.0f, 1.0f },
     { "trailerAir",         &Cfg.trailerAir,   0.0f,    1.0f, 1.0f },
@@ -204,6 +205,29 @@ static Knob KNOBS2[] = {
     { "fullStopTime",       &Cfg.fullStopTime, 0.0f,    3.0f, 1.0f },
     { "_retired3",          &g_retiredKnob[3], -1e6f,  1e6f,  1.0f },   // was a duplicate fuelScale (KNOBS already has it)
     { "revSpeed",           &Cfg.revSpeed,     10.0f, 100.0f, 1.0f },   // appended 2026-11-01: reverse top speed, % of the ESC's reverse range
+    // appended 2026-12-15: receiver lock, throttle neutral, brushed-motor start + kick
+    { "rcProto",            &Cfg.rcProto,      0.0f,    4.0f, 1.0f },
+    { "thrCenter",          &Cfg.thrCenter, 1300.0f, 1700.0f, 1.0f },
+    { "thrDead",            &Cfg.thrDead,      5.0f,  150.0f, 1.0f },
+    { "escStart",           &Cfg.escStart,    20.0f,  250.0f, 1.0f },
+    { "escKick",            &Cfg.escKick,      0.0f,  200.0f, 1.0f },
+    { "escKickMs",          &Cfg.escKickMs,    0.0f,  400.0f, 1.0f },
+    { "speedMatch",         &Cfg.speedMatch,     50.0f, 400.0f, 1.0f },
+    { "raceSpeedMatch",     &Cfg.raceSpeedMatch, 50.0f, 600.0f, 1.0f },
+    // Boost / bass cut / punch are FIXED in EngineAudio.h (Mat 2026-12-16: "set it
+    // here and forget it, no sliders"). The rows stay so saved knobs keep their index.
+    { "_retired4",          &g_retiredKnob[4], -1e6f,  1e6f,  1.0f },   // was volBoost   // appended 2026-12-16
+    // This slot WAS ampOld (saved as 0 or 1) for a few hours on 2026-12-16. It is
+    // only read back from a save made with the full 49-row table - see knobs2Load.
+    { "volLowBatt",         &EngAudio.volLowBatt, 0.0f,   2.0f, 1.0f },
+    { "_retired5",          &g_retiredKnob[5], -1e6f,  1e6f,  1.0f },   // was spkHp   // appended 2026-12-16
+    { "_retired6",          &g_retiredKnob[6], -1e6f,  1e6f,  1.0f },   // was spkPunch
+    { "volEngine",          &EngAudio.volEngine,  0.0f,   2.0f, 1.0f },   // appended 2026-12-16
+    { "volExhaust",         &EngAudio.volExhaust, 0.0f,   2.0f, 1.0f },
+    { "volJake",            &EngAudio.volJake,    0.0f,   2.0f, 1.0f },
+    { "volLope",            &EngAudio.volLope,    0.0f,   2.0f, 1.0f },
+    { "volIdle",            &EngAudio.volIdle,    0.0f,   2.0f, 1.0f },
+    { "volLowAir",          &EngAudio.volLowAir,  0.0f,   2.0f, 1.0f },   // row 49: the table is FULL   // appended 2026-12-16
 };
 static const int NKNOB2 = sizeof(KNOBS2) / sizeof(KNOBS2[0]);
 static const int WEB2_EE_ADDR = 300;
@@ -265,6 +289,7 @@ static void knobs2Load() {
     if ((magic & 0xFF00) != WEB2_MAGIC) return;
     int n = magic & 0xFF; if (n > NKNOB2) n = NKNOB2;
     for (int i = 0; i < n; i++) {
+        if (KNOBS2[i].ptr == &EngAudio.volLowBatt && n < 49) continue;   // an old save holds ampOld here, not a volume
         float v = 0;
         EEPROM.get(WEB2_EE_ADDR + 2 + i * 4, v);
         float lo = KNOBS2[i].lo * KNOBS2[i].scale, hi = KNOBS2[i].hi * KNOBS2[i].scale;
@@ -371,6 +396,8 @@ static void hSettings() {
         j += ",\""; j += KNOBS2[i].key; j += "\":";
         j += String(*KNOBS2[i].ptr / KNOBS2[i].scale, 3);
     }
+    j += ",\"sigRev\":"; j += (Chan.of(CH_SIGREV) != 0) ? "1" : "0";
+    j += ",\"chShift\":"; j += String((int)Chan.shift());
     for (int i = 0; i < NCHKEY; i++) {
         j += ",\""; j += CHKEYS[i].k; j += "\":"; j += String((int)Chan.of(CHKEYS[i].fn));
     }
@@ -418,10 +445,12 @@ static void hSet() {
             float tv = v.toFloat();
             if (i >= 0 && i < 8 && isfinite(tv)) { Engine.timMap[i] = constrain(tv, -5.0f, 10.0f); found = true; }
         }
+        if (!found && k == "sigRev") { Chan.set(CH_SIGREV, v.toInt() ? 1 : 0); found = true; }
+        if (!found && k == "chShift") { Chan.setShift((uint8_t)constrain(v.toInt(), 0, CM_UNUSED)); found = true; }
         if (!found) {
             for (int i = 0; i < NCHKEY; i++) {
                 if (k == CHKEYS[i].k) {
-                    Chan.set(CHKEYS[i].fn, (uint8_t)constrain(v.toInt(), 0, 15));
+                    Chan.set(CHKEYS[i].fn, (uint8_t)constrain(v.toInt(), 0, CM_UNUSED));
                     found = true;
                     break;
                 }
@@ -431,17 +460,48 @@ static void hSet() {
     http.send(200, "text/plain", found ? "OK" : "unknown key");
 }
 
+static void tuneSave();        // defined further down, with saveAll
+static void tuneLoad();
 static void hSave() {
     // ONE commit for the whole save. Each of these used to commit internally,
     // and commit() rewrites the entire 1 KB NVS blob - so pressing Save fired
     // roughly fifty flash writes back to back, each one stalling core 0 with
     // the cache disabled. The DMA only holds 46 ms of audio.
+    tuneSave();
     knobsSave();            // writes, no commit
     knobs2Save();
     Chan.save();            // writes, no commit
     Engine.saveParts();     // writes, no commit
     EEPROM.commit();        // one blob write
     http.send(200, "text/plain", "saved");
+}
+
+void rcCalStart();          // main.cpp: start learning the throttle/brake end points
+
+// THE ENGINE TUNE NOW SURVIVES A POWER CYCLE. The fuel map, the timing map and
+// the power class were never saved anywhere: "Save" stored the sliders and the
+// truck woke up bone stock every time (found 2026-12-16 when Mat asked for one
+// truck to be left on the max tune). Kept in Preferences, not the EEPROM tables.
+static void tuneSave() {
+    Preferences p; if (!p.begin("tune", false)) return;
+    p.putBytes("fuel", Engine.fuelMap, sizeof(Engine.fuelMap)); p.putBytes("tim", Engine.timMap, sizeof(Engine.timMap));
+    p.putUChar("rp", Engine.racePower()); p.putBool("on", true); p.end();
+}
+static void tuneLoad() {
+    Preferences p; if (!p.begin("tune", true)) return;
+    if (p.getBool("on", false)) {
+        float f[8], t[8];
+        if (p.getBytes("fuel", f, sizeof(f)) == sizeof(f) && p.getBytes("tim", t, sizeof(t)) == sizeof(t))
+            for (int i = 0; i < 8; i++) { if (isfinite(f[i])) Engine.fuelMap[i] = constrain(f[i], 0.7f, 2.0f); if (isfinite(t[i])) Engine.timMap[i] = constrain(t[i], -5.0f, 10.0f); }
+        Engine.setRacePower(p.getUChar("rp", 0));
+        Serial.printf("[tune] loaded: fuel %.2f..%.2f, timing %.1f..%.1f, power class %u\n", Engine.fuelMap[0], Engine.fuelMap[7], Engine.timMap[0], Engine.timMap[7], Engine.racePower());
+    }
+    p.end();
+}
+
+void WebUI::saveAll() {
+    tuneSave();
+    knobsSave(); knobs2Save(); Chan.save(); Engine.saveParts(); EEPROM.commit();
 }
 
 static void hReset() {
@@ -471,6 +531,17 @@ static void hCmd() {
     else if (a == "BEACON_ON")  WebCtl.beacon = true;
     else if (a == "BEACON_OFF") WebCtl.beacon = false;
     else if (a == "WORK_TOGGLE") WebCtl.workToggle = true;
+    // SET NEUTRAL: take the throttle channel as it sits right now as the rest
+    // position. Refused with no radio, or if the stick is clearly not at rest.
+    else if (a == "THR_CAL") {
+        uint16_t us = RC.ch(Chan.of(CH_THROTTLE));
+        char buf[32];
+        if (!RC.active())                 snprintf(buf, sizeof(buf), "THR:0:no radio");
+        else if (us < 1300 || us > 1700)  snprintf(buf, sizeof(buf), "THR:0:%u", (unsigned)us);
+        else { Cfg.thrCenter = (float)us; rcCalStart(); snprintf(buf, sizeof(buf), "THR:1:%u", (unsigned)us); }
+        http.send(200, "text/plain", buf);
+        return;
+    }
     // ---- wireless trailer (DIYGuy protocol, see Trailer.h) ----
     else if (a == "TRAILER_LIGHTS")     Trailer.lightTest();
     else if (a == "TRAILER_LEGS_UP")    Trailer.hold(TR_LEGS_UP);
@@ -650,6 +721,7 @@ static void hLightTest() {
 bool WebUI::begin(const char *ssid, const char *pass) {
     knobsLoad();                              // saved tuning before the radio
     knobs2Load();
+    tuneLoad();
 
     // AP + STA: the STA side never connects, it is what ESP-NOW sends on for
     // the wireless trailer (Trailer.h). Same mode DIYGuy's controller uses.

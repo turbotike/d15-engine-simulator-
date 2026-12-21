@@ -113,6 +113,24 @@ struct LopeParams {
     float limBass= 3.0f;   // limiter: bass on the pops (was 2)
     float body   = 0.4f;   // the WHOLE engine sound follows the rhythm: up this much on a CHUG cycle
     float bodyMs = 120.0f; // ...and settles back over this
+    // THE SWELL - the governor hunt under a real built C15's lope, measured off
+    // Mat's "cat lope idle" clip (2026-11-03): the whole engine breathes about
+    // 3x a second (333 ms, +/-8%), loud parts 2.2-3.1x the quiet ones, a smooth
+    // ~170 ms rise and ~150 ms fall; on each swell the firing SLOWS ~10% and the
+    // sound goes darker (more chest, less crack). The chug hits ride on top.
+    float sw     = 2.6f;   // swell depth: loud/quiet ratio (1 = off)
+    float swVar  = 0.35f;  // ...each swell picks its own depth +/- this
+    float swMs   = 333.0f; // swell period at idle (faster with rpm)
+    float swJit  = 0.08f;  // ...each swell's length +/- this fraction
+    float swRise = 0.53f;  // share of the swell spent rising
+    float swPit  = 0.06f;  // rpm (pitch) sags this much at the top of a swell
+    float swBass = 1.2f;   // extra chest on the swell
+    // THE REAL LOPE (LopeGrains.h, Mat's "cat lope idle" clip cut into its swells
+    // and replayed in a random order): how much of the idle it takes over, and
+    // the rpm where it has handed back to the synth lope.
+    float grain  = 1.0f;   // 0 = synth lope only, 1 = the real clip owns the idle
+    float grainHi= 1500.0f;// fully handed back by this rpm (starts 250 below). Was 1100 - Mat 2026-12-16: "you can take it farther up the rpm before fading"
+    float grainJit = 0.03f;// each swell plays this much faster/slower, at random
     char  pattern[17] = "BmBmBmmssBmss";  // the feel: B CHUG, s chu, x miss, m normal
 };
 extern LopeParams Lope;
@@ -212,6 +230,54 @@ public:
     // without eating the chest of the sound.
     float hpHz        = 55.0f;
     float masterVol   = DC_MASTER_VOL;
+    // Gain on the finished mix, before the final guard (web: "Loudness Boost").
+    // 1.0 = the old level, where the engine peaked at ~40% of full scale.
+    // 2.2 puts it near 80%. See the OUTPUT BOOST note in the render.
+    float outBoost    = 2.2f;   // FIXED: the set Mat signed off by ear 2026-12-16 (2.2 / 210 Hz / punch 1.5)
+    // old note:   // was 2.2 while the engine stage still halved the signal
+    float outG        = 1.0f;   // final guard's gain (render state)
+    // WHICH AMP GAIN THE BOARD HAS. The MAX98357A puts out 2.1 dBV + gain at
+    // digital full scale. At 15 dB (R29/R30 fitted, the new boards) that is
+    // 10 V peak asked of a 5 V rail: the chip itself clips above ~49% of
+    // digital full scale, and no firmware guard downstream of that can see it.
+    // At 9 dB (old boards, GAIN_SLOT floating) the rail and digital full scale
+    // line up. 0 = new board (guard holds 0.48), 1 = old board (0.97).
+    float ampOld      = 0.0f;   // FIXED at 0 (ceiling 0.48) for every board - Mat 2026-12-16: "we dont need the board drop down"
+    // Speaker high-pass corner, Hz (0 = off). See the output stage.
+    float spkHp       = 210.0f;
+    // PUNCH: lift everything above ~500 Hz before the limiter (0 = flat). The
+    // limiter holds the peak either way, so this moves the swing out of the
+    // low end and into the band a small speaker and the ear are best at.
+    float spkPunch    = 1.5f;
+    // DRIVE (Mat 2026-12-16: "why cant you make the other sounds that loud" as
+    // the shutdown). The shutdown is loud because it is played 18x into a soft
+    // clipper: squashed flat, so its AVERAGE level sits right under the peak.
+    // The limiter kept the engine's peaks but left its average 7 dB below
+    // them. This is the same squash for everything, AFTER the bass cut so it
+    // only works on what the speaker plays (clipping bass + mids together is
+    // what made the old mud). Simulated on a real idle capture: 2 = +2.9 dB,
+    // 3 = +3.9 dB, 4 = +4.5 dB by ear-weighted level. 0 = off.
+    // Per-sound volumes (Mat 2026-12-16: "make this max volume and make volume
+    // sliders for all sounds"). 1.0 = the level as tuned; the output stage is
+    // already at its fixed maximum, these only set the balance under it.
+    float volEngine = 1.0f, volExhaust = 1.0f, volJake = 1.0f, volLope = 1.0f;
+    float volIdle = 1.0f;       // engine + exhaust at idle only: full effect to 900 rpm, gone by 1200
+    float volLowAir = 1.0f;     // low-air buzzer
+    float volLowBatt = 0.0f;    // low-battery clip (Shake Hands With Danger). OFF by default for now - Mat 2026-12-16: "turn the low batt off for now its loud"; the slider brings it back
+    float outDrive    = 1.5f;   // Mat by ear: 3.0 "nice and loud but too hot"
+    float pnL = 0, pnR = 0;                         // its one-pole state
+    float hpZ[8] = {0, 0, 0, 0, 0, 0, 0, 0};        // its state (2 biquads x L/R)
+    // AUDIO CAPTURE (bench key 'B'): one second of three taps, recorded in the
+    // render and dumped over serial, so a click can be LOOKED at instead of
+    // guessed at. A = engine bus after the lope, B = finished mix before the
+    // output stage, C = what went to the amp.
+    static const uint32_t CAP_LEN = 44100;
+    int16_t *capBuf = nullptr;          // 3 * CAP_LEN, PSRAM
+    volatile uint32_t capN = 0;
+    volatile bool capOn = false, capReady = false;
+    void capStart();
+    float outSq = 0.0f; uint32_t outSqN = 0;        // sum of squares of what went to the amp (heartbeat "rms")
+    float outFinalPeak = 0.0f;  // largest sample actually sent to the amp, 0..1 (heartbeat "out")
 
     // outPeak is the signal BEFORE the drive and the tanh - useful for seeing
     // what the render produces, useless for judging whether the limiter is
@@ -269,9 +335,10 @@ public:
     // Attack is instant, NOT ramped. beier sets envCurrent = 1.0 directly and
     // never uses cfHornIn on this path; a horn valve opening really is a step.
     void setHorn(bool on) {
-        if (on && !hornOn) { hornPos.i = 0; hornPos.f = 0.0f; hornGate = 1.0f; }
+        if (on && !hornOn) { if (!hornOnce) hornPrepare(); hornPos.i = 0; hornPos.f = 0.0f; hornGate = 1.0f; hornPlaying = true; }
         hornOn = on;
     }
+    bool hornSounding() const { return hornOnce ? (bool)hornPlaying : hornOn; }   // is it using air right now
     void setBackup(bool on) { backupOn = on; }
     void triggerAir()       { if (Pack.air.ok()) { aoBuf = &Pack.air; aoPos = Pos(); aoActive = true; aoGain = 0.9f; } }
     // on = PTO engaged, demand01 = how hard the sticks are pushed, relief01 = dumping over the relief valve
@@ -310,6 +377,10 @@ private:
     float    pulseSlotG[6] = {1,1,1,1,1,1}, pulseSlotB[6] = {0,0,0,0,0,0};
     float    pulseCurG = 1, pulseCurB = 0, pulseKick = 0, plE = 0, plX = 0;
     float    pulseBody = 1, pulseBodyTgt = 1;   // the engine behind the chug, swelling with the rhythm
+    float    swPh = 0, swPer = 0.333f, swD = 2.6f, swS = 0;
+    // grain player: the swell playing now, the one fading out, the mix
+    float    grPos = 0, grEnd = 0, grOld = 0, grFade = 0, grG = 1, grOldG = 1, grJ = 1, grK = 0;
+    int      grIdx = -1, grPrevIdx = -1;  // the swell: phase, this swell's length + depth, last shape
     float    pulseRnd() { uint32_t r = pulseRng; r ^= r << 13; r ^= r >> 17; r ^= r << 5; pulseRng = r; return (r >> 8) * (1.0f / 16777216.0f); }
     char     pulseNextStep();
     // "Shake Hands with Danger" (DangerClip.h): 16 kHz IMA ADPCM, decoded a block at a time
@@ -367,6 +438,15 @@ private:
     bool  rWobInit = false;
 
     bool hornOn = false; Pos hornPos;
+    // SEAMLESS HORN LOOP (Mat 2026-12-16): the held horn used to wrap from the
+    // end of the file back to its start - the fade-out, then the attack again,
+    // every time round. Now the attack plays once and a steady stretch from the
+    // middle repeats, joined where the waveform matches and crossfaded.
+    bool hornOnce = true;                  // true: one full play per press (current). false: hold = seamless loop
+    volatile bool hornPlaying = false;
+    const int16_t *hornFor = nullptr;      // the sample hornLs/hornLe were worked out for
+    uint32_t hornLs = 0, hornLe = 0, hornXf = 0;   // loop start / end / crossfade, frames (Le == 0: whole-file loop)
+    void hornPrepare();
     // The synth horn needs its OWN phase. It used to borrow hornPos.f, which is
     // also the sampled horn's fractional playback position - so a synth blast
     // left hornPos.f mid-phase and a sampled horn would then start at a
@@ -378,6 +458,7 @@ private:
     const Layer *aoBuf = nullptr; Pos aoPos; float aoGain = 1; bool aoActive = false;
     bool backupOn = false; float beepPhase = 0; uint32_t beepCtr = 0;
     float laPh = 0, laPulse = 0, laGate = 0;
+    float jkPh = 0;                 // jake: phase of the compression-release pulse train
     float hpX1 = 0, hpX2 = 0, hpY1 = 0, hpY2 = 0;
     float hpX1R = 0, hpX2R = 0, hpY1R = 0, hpY2R = 0;
     float hpSet = -1, hb0 = 1, hb1 = 0, hb2 = 0, ha1 = 0, ha2 = 0;

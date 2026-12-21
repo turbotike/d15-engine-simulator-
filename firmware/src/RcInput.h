@@ -41,6 +41,17 @@ public:
     void   claimPin(uint8_t i);
     RcMode mode()  const { return _mode; }
     const char* modeName() const;
+    // RECEIVER TYPE from the web page: 0 = auto-detect, 1 iBUS, 2 SBUS,
+    // 3 SBUS non-inverted, 4 PWM (same numbers as RcMode). Anything but 0 is
+    // a HARD lock: no detection, no falling back, whatever is on the headers.
+    // Safe to call every loop - it only acts when the value changes.
+    // A live servo pulse on a CH header, whatever the receiver type: the pulse
+    // width in us, or 0 if nothing has arrived there in the last 200 ms. The
+    // header ISRs run in every mode, so an SBUS truck can still read a servo
+    // lead plugged into the board (the dedicated steering input on CH1).
+    uint16_t headerUs(uint8_t i) const;
+    void   setForce(uint8_t m);
+    uint8_t forced() const { return _force; }
 
 private:
     void enterIbus();
@@ -58,6 +69,8 @@ private:
     RcMode   _mode = RC_DETECT;
     uint8_t  _try = 0;                  // 0=iBUS 1=SBUS 2=SBUS non-inv
     uint32_t _tryStart = 0;
+    uint32_t _detStart = 0;             // when this round of auto-detect began
+    uint8_t  _force = 0;                // 0 = auto, else a locked RcMode
 };
 
 extern RcInput RC;

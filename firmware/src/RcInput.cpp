@@ -77,8 +77,36 @@ void RcInput::begin() {
 #elif RC_FORCE_MODE == 3
     _mode = RC_PWM;
 #else
-    _mode = RC_DETECT; _try = 0; _tryStart = millis(); enterIbus();
+    _mode = RC_DETECT; _try = 0; _tryStart = _detStart = millis(); enterIbus();
 #endif
+}
+
+uint16_t RcInput::headerUs(uint8_t i) const {
+    if (i >= DC_PWM_CHANNELS) return 0;
+    uint32_t last = pwmLastMs[i];
+    if (last == 0 || millis() - last > 200) return 0;
+    return pwmUs[i];
+}
+
+// Hard receiver-type lock from the web page (Mat, R8FG on SBUS with servos on
+// the CH headers: "it keeps switching to pwm"). Pulses on a CH header can no
+// longer talk the board out of the protocol that was picked.
+void RcInput::setForce(uint8_t m) {
+    if (m > 4) m = 0;
+    if (m == _force) return;
+    _force = m;
+    failsafe();                         // old protocol's values mean nothing now
+    pwmCount = 0;
+    switch (m) {
+        case RC_IBUS:   _mode = RC_IBUS;   enterIbus();      break;
+        case RC_SBUS:   _mode = RC_SBUS;   enterSbus(true);  break;
+        case RC_SBUS_N: _mode = RC_SBUS_N; enterSbus(false); break;
+        case RC_PWM:    _mode = RC_PWM;    RC_SERIAL.end();  break;
+        default:
+            _mode = RC_DETECT; _try = 0; _tryStart = _detStart = millis(); enterIbus();
+            break;
+    }
+    Serial.printf("[rc] receiver type: %s\n", m ? modeName() : "auto-detect");
 }
 
 // The receiver signal arrives on GPIO12 through R10's 330R series resistor.
@@ -180,7 +208,14 @@ void RcInput::detect() {
     // PWM wins when pulses are genuinely streaming in. The count alone is not
     // enough - noise on a floating pin can reach it - so also require that at
     // least one channel is sitting in the valid servo band right now.
-    if (pwmCount > 20) {
+    //
+    // SERIAL GOES FIRST. PWM used to win the moment 20 pulses had arrived,
+    // which is ~0.4 s - before the SBUS window had even opened. So an SBUS
+    // receiver with anything pulsing on a CH header (a servo lead, the
+    // receiver's own PWM outputs) always latched PWM. Now PWM only wins once
+    // iBUS, SBUS and non-inverted SBUS have each had a full window and found
+    // nothing.
+    if (pwmCount > 20 && millis() - _detStart > 1300) {
         bool real = false;
         for (int i = 0; i < DC_PWM_CHANNELS; i++)
             if (millis() - pwmLastMs[i] < 200 && pwmUs[i] >= 900 && pwmUs[i] <= 2200) real = true;
@@ -212,8 +247,9 @@ void RcInput::poll() {
             // Unplugging the receiver used to leave this latched in PWM forever,
             // reading floating pins. After 3 s of nothing, go back to detecting
             // so serial receivers are found again - and so the bench keys work.
-            if (!any && (millis() - _lastFrame) > 3000) {
-                _mode = RC_DETECT; _try = 0; _tryStart = millis(); pwmCount = 0;
+            // Not when PWM was picked by hand - a lock stays locked.
+            if (_force == 0 && !any && (millis() - _lastFrame) > 3000) {
+                _mode = RC_DETECT; _try = 0; _tryStart = _detStart = millis(); pwmCount = 0;
                 enterIbus();
             }
             break;

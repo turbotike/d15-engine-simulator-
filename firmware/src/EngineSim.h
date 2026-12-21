@@ -46,6 +46,8 @@ public:
     float    airPsi()     const { return g_airPsi; }
     float    airSecPsi()  const { return g_airSec; }
     float    brakePsi()   const { return g_brakeApplied; }
+    float    brakeInput() const { return g_drvBrakeIn; }
+    void     useAir(float psi)  { g_airPsi -= psi; if (g_airPsi < 0) g_airPsi = 0; }   // the air horn
     float    coolantF()   const { return g_coolantF; }
     float    oilF()       const { return g_oilF; }
     float    oilPsi()     const { return g_oilPsi; }
@@ -358,6 +360,11 @@ public:
     // per-cylinder table had to be edited in two files. The amplitude is
     // physics - one weak cylinder - so the sim owns it and the audio reads it.
     float    chopAmpNow() const { return g_chopAmp; }
+    float    dbgFuel()    const { return g_fuelDeliv; }          // bench trace ('|')
+    float    dbgTq()      const;
+    float    throttleIn() const { return g_throttle; }
+    int      powerLevel() const;                            // 0 stock / 1 mid / 2 full, from the tune + turbo
+    int      dbgGear()    const { return g_gear; }
     float    fuelOnK()    const { return g_fuelOnK; }   // 0 = injectors cut (jake / overrun), 1 = firing
     uint8_t  chopCylNow() const { return g_chopCyl; }
     // lope events for the audio (one per engine cycle): seq bumps on each
@@ -725,6 +732,7 @@ static const float RAD;
     float fuelAt(float rpm) const;                  // fuelMap interpolated (sim cellAt(fuel,r))
     bool  s_clutchLocked=false;
     // air
+    float g_drvBrakeIn=0;                   // the driver's brake stick as last seen (0..1)
     float g_airPsi=0, g_brakeApplied=0, s_peakApplied=0; bool g_lowAir=false, g_springOn=true, g_compLoaded=true;
     // How far the driver has the service-brake pedal down while the jake is on
     // and the truck is below JAKE_BRAKE_MPH. Ramped, not stamped, so it reads

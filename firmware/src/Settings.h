@@ -26,7 +26,7 @@ struct Settings {
 
     // ---- automatic turn signals off the steering channel ----
     float steerSignalEnabled   = 1.0f;
-    float combinedRearLights   = 0.0f;   // US style: rear indicators double as tail/brake (Public V1 board)
+    float combinedRearLights   = 1.0f;   // ON by default (Mat runs American combined on every truck). US style: rear indicators double as tail/brake (Public V1 board)
     float battProtect          = 1.0f;   // battery = fuel: starve + die at 3.3 V/cell (only with the ESC's BEC present)
     float battTrim             = 1.0f;   // pack-voltage calibration: set so the UI matches your meter
 
@@ -53,6 +53,18 @@ struct Settings {
     float revSpeed     = 50.0f;                      // %: reverse top speed (of the ESC's reverse range)
     float fullStopTime = 1.5f;                       // s: full brakes stop the truck this fast (0 = instant, max 3)
     float hydSwitch    = 0.0f;                       // 0 = WORK MODE button only, 1..16 = RX channel high = work, 17 = always engaged
+    // ---- added 2026-12-15: receiver lock, throttle neutral, brushed-motor start ----
+    float rcProto      = 0.0f;     // receiver type: 0 auto, 1 iBUS, 2 SBUS, 3 SBUS non-inverted, 4 PWM (hard lock)
+    float thrCenter    = 1500.0f;  // us: where the throttle stick/trigger rests (SET NEUTRAL button captures it)
+    float thrDead      = 30.0f;    // us either side of that which counts as "off"
+    float escStart     = 55.0f;    // us off neutral where the motor first turns (was the fixed FWD_FLOOR)
+    float escKick      = 0.0f;     // us on top of escStart for the pull-away kick, 0 = no kick
+    float escKickMs    = 120.0f;   // how long the kick lasts
+    // %: how hard the motor is driven for a given sim road speed. 100 = stock
+    // (full motor at 65 sim-mph street / the geared top speed in race). A slow
+    // brushed motor wants more, or the truck crawls while the engine rows gears.
+    float speedMatch     = 100.0f;
+    float raceSpeedMatch = 100.0f;
     float steerSignalThreshold = 150.0f;   // us either side of centre
     float steerSignalHoldMs    = 800.0f;   // latch after you straighten up
 

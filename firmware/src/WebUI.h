@@ -37,6 +37,7 @@ public:
     void poll();
 
     const char *ip() const { return _ip; }
+    void saveAll();             // same as the page's Save button
     uint32_t clients() const;
 
 private:

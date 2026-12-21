@@ -481,6 +481,10 @@ void EngineSim::restore(float savedFuelGal, float savedCoolF, float elapsedMin) 
 void EngineSim::start() {
     if (g_health <= 8.0f) return;                                 // melted/seized: rebuild first
     if (g_starve >= 1.0f) return;                                 // battery cut off: fresh pack first
+    // Starting from dead: the model truck is standing still (the motor is cut
+    // whenever the engine is not running), so the sim starts from a standstill
+    // too - whatever speed it was coasting at when it died.
+    if (g_state == ES_OFF) { g_speed = 0; g_revSpeed = 0; g_gear = 1; }
     if (g_state == ES_OFF) { g_state = ES_CRANK; crankT = 0; g_trigStart = true;
         g_shutMute = 1.0f;                     // undo any previous shutdown mute
         if (g_fuelGal <= 0.05f) { g_state = ES_OFF; return; }     // dry tanks: no start
@@ -498,8 +502,14 @@ void EngineSim::meltdown() {                          // piston crown let go - c
     g_trigStop  = true;
     g_health    = 0;                                  // needs a full rebuild to run again
     g_pistonMelt = 1.0f;
-    g_state     = ES_OFF;                             // dies instantly; truck coasts (ES_OFF)
+    g_state     = ES_OFF;                             // dies instantly
     g_shiftCut  = 1;
+    // ...AND THE TRUCK STOPS. It used to coast in the sim. The real motor is cut
+    // the moment the engine dies, so the model truck is standing still while the
+    // sim was still doing 40 mph - rebuild it, fire it up, and the wheels took
+    // off to that speed (Mat 2026-12-16: "it needs to just stop like it just
+    // blew up and thats it").
+    g_speed = 0; g_revSpeed = 0; g_gear = 1;
 }
 
 float EngineSim::roadDrag(float v_ms, float mass, float brake01) {
@@ -551,6 +561,18 @@ float EngineSim::tractionN(float mass) const {
     return mu * axle * 9.81f;
 }
 
+float EngineSim::dbgTq() const { return g_lastCore.torqueNm; }
+// POWER RANGE (Mat 2026-12-19: "the time from 3rd to top gear different depending
+// on the hp range, like 3 different ranges"). Worked out from what is fitted and
+// tuned, not a separate switch: fuel x the pressure ratio the turbo is set to run.
+//   stock map, stock turbo, 28 psi  -> 2.9   level 0
+//   tier-1 turbo or a mild tune     -> 5-15  level 1
+//   big turbo / max tune            -> 40+   level 2
+int EngineSim::powerLevel() const {
+    float f = 0; for (int i = 0; i < 8; i++) f += fuelMap[i]; f *= 0.125f;
+    float p = f * (1.0f + boostMax * PT_WGMUL[parts.turbo > 2 ? 2 : parts.turbo] / 14.7f);
+    return (p < 4.5f) ? 0 : (p < 15.0f) ? 1 : 2;
+}
 void EngineSim::stepCoupled(float dt, float throttle, float jakeAmt, float brake01, float mass) {
     if (g_clutchPedal > 0.5f) jakeAmt = 0.0f;            // clutch switch kills the jake, like the real truck
     float ratioT = gearRatio[g_gear - 1] * DIFF * g_fdScale;   // g_fdScale: race rear end
@@ -1073,6 +1095,12 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
           }
           float r = (fuelTgt > g_fuelDeliv) ? FUEL_RISE : FUEL_FALL;
           g_fuelDeliv += (fuelTgt - g_fuelDeliv) * min(1.0f, dt * r);
+          // THE JAKE CUTS THE INJECTORS AT ONCE. MEASURED 2026-12-19 in neutral on
+          // the max tune: the lagged fuel (0.77 -> 0.14 over 0.25 s) times 11,900 Nm
+          // held the revs on the governor for ~0.3 s after the lift, with the jake
+          // already barking at one pitch (Mat: "hangs at the same rpm at the top
+          // then it falls"). A Jacobs only fires with fuel at zero.
+          if (running && jakeEngaged() && g_rpm > 1000.0f) g_fuelDeliv = 0.0f;
       } }
     // ---- physical engine core, EVERY TICK ----
     // This used to live inside stepCoupled(), which only runs in the coupled-drive
@@ -1120,6 +1148,16 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
     // Not while PARKED: the spring brakes hold it, and a service application
     // here used to sit on until you pulled away - then hiss straight after the
     // park-brake release sound (Mat: 'brake release sound after the park brake').
+    // The DRIVER's brake, before the jake's own auto-brake is folded in below.
+    // The release hiss follows this one only (Mat 2026-12-16: "the air brakes
+    // release keep playing when i give it throttle, not when i let off the brake
+    // side of the stick"). MEASURED cause: the jake was held on (its channel sat
+    // at 1860 us on an 8-channel receiver), so the auto-brake was holding the
+    // truck at every stop, and touching the throttle dropped it at once - which
+    // counted as a brake release and hissed. That is the firmware's foot, not
+    // the driver's; it comes off silently now.
+    const float drvBrake = brake01;
+    g_drvBrakeIn = drvBrake;
     if (g_jakeAmt > 0.3f && g_throttle < 0.1f && g_state == ES_RUN && !g_parkBrake) {
         float need = clampf((JAKE_BRAKE_MPH - g_speed) / JAKE_BRAKE_MPH, 0, 1);
         float want = need * JAKE_BRAKE_MAX * g_jakeAmt;
@@ -1158,6 +1196,10 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
         if (g_jakePedal > brake01) brake01 = g_jakePedal;
     }
 
+    // ENGINE OFF IS REAL (Mat 2026-12-16, after I got it wrong twice): no buzzer,
+    // no compressor - the tank just runs down as you use it, and once it is
+    // empty the brakes make no sound and the air horn does not work. So this
+    // stays limited by, and paid for out of, what is in the tank.
     float demand = clampf(brake01 * BRAKE_MAX_PSI, 0, g_airPsi);
     float prevApp = g_brakeApplied;
     float relay = (demand > g_brakeApplied) ? 9.0f : 14.0f;
@@ -1176,9 +1218,18 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
     // stop on the brake stick, set park, let the stick go - that let-go hissed
     // right after pbrakeon (Mat: "setting the park brake triggers the air brake
     // sound"). The spring brakes hold the truck; letting the pedal up is silent.
-    if (g_parkBrake) s_peakApplied = 0;
-    if (brake01 >= 0.05f && g_brakeApplied > s_peakApplied) s_peakApplied = g_brakeApplied;
-    if (brake01 < 0.05f && s_peakApplied > 4) { g_hissEvent = clampf(s_peakApplied/BRAKE_MAX_PSI,0.12f,1); s_peakApplied = 0; }
+    // CHANGED 2026-12-16 (Mat: "the air brake release sound needs to play in all
+    // gears"). It was silenced for as long as PARK was set. Now only the ONE
+    // release that follows setting park is swallowed (the let-go right after
+    // pbrakeon, which is what the complaint above was about); after that the
+    // brake stick hisses in park and neutral exactly as it does in gear.
+    {   static bool s_wasPark = false, s_swallow = false;
+        if (g_parkBrake && !s_wasPark && drvBrake >= 0.05f) s_swallow = true;
+        s_wasPark = g_parkBrake;
+        if (s_swallow) { s_peakApplied = 0; if (drvBrake < 0.05f) s_swallow = false; }
+    }
+    if (drvBrake >= 0.05f && g_brakeApplied > s_peakApplied) s_peakApplied = g_brakeApplied;
+    if (drvBrake < 0.05f && s_peakApplied > 4) { g_hissEvent = clampf(s_peakApplied/BRAKE_MAX_PSI,0.12f,1); s_peakApplied = 0; }
     g_lowAir = g_airPsi < LOW_AIR;
     // parkGear is NEUTRAL, not the park brake. Using it meant selecting
     // neutral asserted full spring brakes and lit the PARK lamp with 120 psi
@@ -1265,16 +1316,40 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
     // you get every horse right up to the line, then she LETS GO: molten crown,
     // engine dead instantly, truck coasts on momentum until you park it.
     if (g_state == ES_RUN) {
-        if (g_pyroF > g_meltF) g_pistonMelt += (g_pyroF - g_meltF) * 0.0007f * dt;   // built pistons: survive a hard pull
+        // NOT WHILE IT IS STANDING STILL (Mat 2026-12-16: "why would it blow up
+        // like that come on"). Measured on the bench: throttle buried before the
+        // air had built, spring brakes still on, the truck sat at 0 mph lugging
+        // at 540 rpm with full fuel and no boost - EGT through the roof - and
+        // the engine let go in 16 seconds without having moved an inch. You blow
+        // an engine up by working it too hard down the road, not by leaning on
+        // the brakes. Below 3 mph nothing accumulates; it only cools off.
+        const bool working = g_speed > 3.0f;
+        // ...and the pyrometer is not allowed to run past the melting point while
+        // it sits there either. First try only froze the damage: the EGT kept
+        // climbing for as long as the brakes held, so the instant the truck
+        // crept past 3 mph it was already far over the line and let go at once
+        // (bench: BANG at 3.6 mph). Standing still it stops 40 F short.
+        if (!working && g_pyroF > g_meltF - 40.0f) g_pyroF = g_meltF - 40.0f;
+        if (working && g_pyroF > g_meltF) g_pistonMelt += (g_pyroF - g_meltF) * 0.0007f * dt;   // built pistons: survive a hard pull
         else                   g_pistonMelt -= 0.03f * dt;
         g_pistonMelt = clampf(g_pistonMelt, 0, 1);
-        if (g_pistonMelt >= 1.0f) { g_deathCause = 0; if (unlocks.pistons < 2) { unlocks.pistons++; saveParts(); } meltdown(); }   // thermal - melted crown
+        if (g_pistonMelt >= 1.0f) {
+            // FOUR STRIKES (Mat 2026-12-19: "it just melts or blows up so easy...
+            // knock like a quarter off the engine health then last time it blows").
+            // Each time it would have let go it loses 25% health and the damage
+            // clock starts again; the one that finds it at 25% or less kills it.
+            if (g_health > 26.0f) { g_health -= 25.0f; g_pistonMelt = 0.0f;
+                Serial.printf("[engine] HURT (heat) - health now %.0f%%\n", g_health); }
+            else { g_deathCause = 0; if (unlocks.pistons < 2) { unlocks.pistons++; saveParts(); } meltdown(); } }   // thermal - melted crown
         // over-advanced timing on a full cylinder spikes pressure -> cracks/throws a rod
         float pcp = g_lastCore.pcpBar;
-        if (pcp > g_rodBar) g_mechDamage += (pcp - g_rodBar) * 0.006f * dt;
+        if (working && pcp > g_rodBar) g_mechDamage += (pcp - g_rodBar) * 0.006f * dt;
         else              g_mechDamage -= 0.05f * dt;
         g_mechDamage = clampf(g_mechDamage, 0, 1);
-        if (g_mechDamage >= 1.0f) { g_deathCause = 1; if (unlocks.rods < 2) { unlocks.rods++; saveParts(); } meltdown(); }   // mechanical - threw a rod
+        if (g_mechDamage >= 1.0f) {
+            if (g_health > 26.0f) { g_health -= 25.0f; g_mechDamage = 0.0f;
+                Serial.printf("[engine] HURT (pressure) - health now %.0f%%\n", g_health); }
+            else { g_deathCause = 1; if (unlocks.rods < 2) { unlocks.rods++; saveParts(); } meltdown(); } }   // mechanical - threw a rod
     }
     g_warn = 0;
     if (g_lowAir) g_warn|=1; if (g_springOn) g_warn|=2; if (g_coolantF>OVERHEAT) g_warn|=4;
@@ -1579,6 +1654,9 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
         // Stays inside the hunt rules above: (1100+35+250)*1.37 = 1897 < the
         // 1930 upshift floor, and 2020+100 is clamped under the limiter chop.
         float upPoint = g_upPoint;
+        // floored in the upper power ranges: wind it right out, so a two-gear
+        // jump (ratio 1.88) still lands at ~1090 rpm instead of under 1000
+        if (!g_raceMode && g_throttle > 0.90f && powerLevel() > 0) upPoint = fmaxf(upPoint, 2050.0f);
         bool  holdUp  = false;     // downhill off the throttle: never upshift
         if (g_realGradeOn && !g_raceMode) {
             float climb = clampf((g_grade - 0.03f) / 0.10f, 0, 1);
@@ -1676,6 +1754,11 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
             rollDriver();
             return;
         }
+        // FLOORED WITH POWER: DO NOT KICK BACK DOWN OUT OF A SKIP. MEASURED: the
+        // first skip build went 1 > 3, landed at 1072 rpm, and the 1100 downshift
+        // point threw it straight back to 2nd - slower than rowing. An engine
+        // in the upper power ranges pulls from 1000; let it.
+        if (!jakeDown && g_throttle > 0.90f && powerLevel() > 0) dnPoint = fminf(dnPoint, 880.0f);
         // Same clutch condition on the normal upshift - see the skip above.
         if      (wr > upPoint && !holdUp && g_gear < topGear
                  && (!g_raceMode || g_clutchPedal < 0.15f) && raceLocked) {
@@ -1694,6 +1777,27 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
                     if (g_raceSkip2 && g_gear < g_raceSkip2) next = g_raceSkip2;
                     if (g_raceSkip  && g_gear < g_raceSkip)  next = g_raceSkip;
                     if (next <= g_gear) next = g_gear + 1;    // never backwards
+                }
+                // STREET, FLOORED, WITH POWER: SKIP GEARS. MEASURED 2026-12-19 on
+                // the max tune: 3rd to 10th took 17.5 s, the same as stock, because
+                // the box rowed all ten and every shift dumped the boost (216 psi
+                // -> 31) before the turbo had spooled in the low gears. A big
+                // engine does not need every ratio. Level 1 jumps two at a time,
+                // level 2 up to three, but never into a gear that would land the
+                // engine below where it can pull. Part throttle rows every gear.
+                else if (g_throttle > 0.90f) {
+                    const int lvl = powerLevel();
+                    if (lvl > 0) {
+                        int cand = g_gear + (lvl >= 2 ? 3 : 2);
+                        if (cand > topGear) cand = topGear;
+                        // MEASURED: at level 1 a skip above 5th lands at 1100 rpm
+                        // with no boost and sat 12.5 s in 7th - slower than stock.
+                        // The mid range only has the torque to skip the low gears.
+                        if (lvl == 1 && cand > 5) cand = g_gear + 1;
+                        const float minLand = 1000.0f;
+                        while (cand > g_gear + 1 && g_speed * rpmPerMph[cand - 1] < minLand) cand--;
+                        next = cand;
+                    }
                 }
                 shiftTo = next;
             }
@@ -1714,13 +1818,14 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
             // snap through instantly.
             {
                 int span = shiftTo - g_gear;
-                if (span > 1) {
+                if (span > 1 && !(g_throttle > 0.90f && !g_raceMode && powerLevel() == 1)) {   // a level-1 floored skip is a quick change (was 1.24 s)
                     neutralTimer = fminf(NEUTRAL_MAX, neutralTimer * (1.0f + 0.25f * (span - 1)))
                                  + LEVER_TIME;
                     shiftTimer   = SHIFT_TIME_MAX;
                 }
             }
             if (g_raceMode) { neutralTimer = 0.40f; shiftTimer = 0.80f; }   // slammed, see the skip
+            else if (g_throttle > 0.90f && powerLevel() >= 2) { neutralTimer = 0.30f; shiftTimer = 0.50f; }   // full power, floored: slammed too
             Serial.printf("[shift] UP   g%d->%d at %.0f rpm (pt %.0f) %.1f mph\n",
                           (int)g_gear, (int)shiftTo, wr, g_upPoint, g_speed);
             g_fuelHold = g_fuelDeliv;
@@ -1821,7 +1926,12 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
     bool onGate = (g_state==ES_RUN) && g_boostPsi >= gateRef * 0.82f;
     if (onGate && g_throttle > 0.5f) { g_bHold = fminf(1.4f, g_bHold + dt); g_bPeak = fmaxf(g_bPeak, g_boostPsi); }
     else if (g_throttle < 0.5f)      g_bHold = fmaxf(0.0f, g_bHold - dt * 0.7f);
-    if (g_prevThr > 0.4f && g_throttle < 0.12f && g_bHold > 0.65f) {
+    // A DEAD ENGINE HAS NO BOOST TO DUMP (Mat 2026-12-16: 3 s after the blow-up
+    // "it plays the turbo release noise"). The charge built on the last pull was
+    // still sitting there after the engine let go, so lifting off the throttle
+    // afterwards fired the blow-off on an engine that was already in pieces.
+    if (g_state != ES_RUN) { g_bHold = 0; g_bPeak = 0; }
+    if (g_state == ES_RUN && g_prevThr > 0.4f && g_throttle < 0.12f && g_bHold > 0.65f) {
         float am = clampf((g_bPeak - 18.0f) / 60.0f, 0, 1); am *= am;
         g_bovAmp = 0.25f + am * 1.5f; g_bHold = 0; g_bPeak = 0;
     }
@@ -1830,7 +1940,7 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
     bool atGate = (g_state==ES_RUN) && g_boostPsi >= gateRef * 0.88f;
     g_surgeT = fmaxf(0.0f, g_surgeT - dt);
     g_wgFlutter = (g_surgeT > 0) ? g_surgeAmt : 0.0f;
-    if (g_prevThr > 0.4f && g_throttle < 0.12f && g_gateT > 1.0f) {
+    if (g_state == ES_RUN && g_prevThr > 0.4f && g_throttle < 0.12f && g_gateT > 1.0f) {
         g_surgeAmt = clampf((g_boostPsi - 20.0f) / 45.0f, 0, 1);
         g_surgeT   = 0.8f;
         g_core.stallShaft(0.7f);                              // surge knocks the shaft back

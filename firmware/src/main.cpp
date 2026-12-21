@@ -36,6 +36,12 @@
 #include "Tilt.h"
 #include "Suspension.h"
 #include "Hydraulics.h"
+#if __has_include("BangClip.h")
+#include "BangClip.h"           // Mat's build: the blow-up bang (tools/make_bang_clip.py)
+#define HAVE_BANG 1
+#else
+#define HAVE_BANG 0
+#endif
 
 Settings Cfg;
 
@@ -49,9 +55,14 @@ static int   bInd = 0;
 static uint16_t g_steerPwm = 1500;     // raw steering stick, for the servo output
 static bool  g_gestHaz = false;        // hazards latched by 3 taps to full right
 static uint8_t g_webLight = 0;         // LIGHT_NEXT / 3 taps full left: 0..4
+static bool  g_calLoaded = false, g_calOn = false;
+static float g_thrUp = 150.0f, g_thrDn = 150.0f;      // furthest travel seen each way, us past the deadband
+static uint32_t g_calDirty = 0;
+static bool    g_shifted  = false;     // shift switch on: aux buttons do their second function
 static uint8_t g_webJake  = 0;         // JAKE_CYCLE: 0 off, 1 LO, 2 HI
 static bool  g_workBtn = false;        // WORK MODE button latch (cleared on leaving PARK)
 static bool  g_hydDrive = false;       // work mode is using the throttle/steering sticks (last loop)
+static bool g_fastTrace = false;       // '|' : 25 Hz engine trace for bench measurements
 static float g_benchStick = 0.5f;      // bench: last 0-9 key, stands in for the Fn 1 stick in work mode
 static bool g_benchPark = false;        // bench '~park=1': the park brake without an RC gear channel
 static uint32_t g_crankTraceUntil = 0;  // bench Q: start the engine and log the start sequence audio
@@ -75,6 +86,64 @@ static void banner() {
     Serial.println("=====================================================");
 }
 
+// Dump a finished audio capture as base64, a little each loop so the truck
+// keeps running. Lines of 76 chars between "[cap] begin" and "[cap] end".
+static void capDump() {
+    static uint32_t pos = 0; static bool going = false;
+    static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (!going) {
+        if (!EngAudio.capReady) return;
+        EngAudio.capReady = false; going = true; pos = 0;
+        Serial.printf("[cap] begin %u\n", (unsigned)(3 * EngineAudio::CAP_LEN));
+    }
+    const uint8_t *d = (const uint8_t *)EngAudio.capBuf;
+    const uint32_t total = 3 * EngineAudio::CAP_LEN * 2;
+    char line[80];
+    for (int l = 0; l < 4 && pos < total; l++) {
+        int o = 0;
+        for (int i = 0; i < 57 && pos < total; i += 3) {
+            uint32_t b0 = d[pos], b1 = (pos + 1 < total) ? d[pos + 1] : 0, b2 = (pos + 2 < total) ? d[pos + 2] : 0;
+            uint32_t v = (b0 << 16) | (b1 << 8) | b2;
+            line[o++] = B64[(v >> 18) & 63]; line[o++] = B64[(v >> 12) & 63];
+            line[o++] = B64[(v >> 6) & 63];  line[o++] = B64[v & 63];
+            pos += 3;
+        }
+        line[o++] = '\n'; line[o] = 0;
+        Serial.print(line);
+    }
+    if (pos >= total) { going = false; Serial.println("[cap] end"); }
+}
+
+// Radio + lights state in one line each. Bench/live key '?' and part of 'B'.
+static void diagDump() {
+    Serial.printf("[rcdump] mode %s active %d ch:", RC.modeName(), (int)RC.active());
+    for (int i = 0; i < 16; i++) Serial.printf(" %u", RC.ch(i));
+    Serial.printf(" | hdr1 %u | map", RC.headerUs(0));
+    for (int i = 0; i < CM_N; i++) Serial.printf(" %u", Chan.of(i) + 1);
+    Serial.printf(" | cal %d up %.0f dn %.0f ctr %.0f db %.0f expo %.2f", (int)g_calOn, g_thrUp, g_thrDn, Cfg.thrCenter, Cfg.thrDead, Cfg.throttleExpo);
+    Serial.printf(" | ind %d haz %d gestHaz %d battHaz %d webLight %d steer %u sigEn %.0f thr %.0f hold %.0f\n",
+                  bInd, (int)bHaz, (int)g_gestHaz, (int)Batt.hazard(), (int)g_webLight, g_steerPwm,
+                  Cfg.steerSignalEnabled, Cfg.steerSignalThreshold, Cfg.steerSignalHoldMs);
+    static const char *LN[LT_COUNT] = {"head","turnL","turnR","cab","run","tail","rev","beacon","aux1","aux2","rearL","rearR"};
+    Serial.printf("[lights] mode %d combined %.0f tailLv %.2f brTail %.2f brSig %.2f brBrake %.2f |", (int)WebCtl.lightModeNow,
+                  Cfg.combinedRearLights, Lite.tailLevel, Lite.brTail, Lite.brSig, Lite.brBrake);
+    for (int i = 0; i < LT_COUNT; i++) Serial.printf(" %s %u", LN[i], Lite.level8(i));
+    Serial.printf(" | chip %s resets %lu wfail %lu aux1 %d aux2 %d", Lite.present() ? "ok" : "MISSING", (unsigned long)Lite.resets(), (unsigned long)Lite.writeFails(), (int)Cfg.aux1Func, (int)Cfg.aux2Func);
+    Serial.printf("\n");
+}
+
+static void capBegin() {
+    diagDump();
+    EngAudio.capStart();
+    Serial.printf("[parts] installed rods %u pistons %u turbo %u ic %u inj %u | unlocked %u %u %u %u %u | health %.0f wg %.0f\n",
+                  Engine.parts.rods, Engine.parts.pistons, Engine.parts.turbo, Engine.parts.ic, Engine.parts.fuel,
+                  Engine.unlocks.rods, Engine.unlocks.pistons, Engine.unlocks.turbo, Engine.unlocks.ic, Engine.unlocks.fuel,
+                  Engine.health(), Engine.boostMax);
+                  Serial.printf("[cap] start punch %.1f boost %.2f ampOld %.0f spkHp %.0f mvol %.2f lope %.2f rpm %.0f\n",
+                                EngAudio.spkPunch, EngAudio.outBoost, EngAudio.ampOld, EngAudio.spkHp, EngAudio.masterVol,
+                                Engine.pulseLopeAmt(), Engine.rpm());
+}
+
 static void benchKeys() {
     if (!Serial.available()) return;
     char c = Serial.read();
@@ -84,6 +153,15 @@ static void benchKeys() {
         case 'r': inReverse = true; inDrive = false;  break;
         case 'n': inDrive = false; inReverse = false; break;
         case 'j': jakeAmt = (jakeAmt > 0.5f) ? 0.0f : 1.0f; break;
+        case '|': g_fastTrace = !g_fastTrace; break;
+        // '_' '`' : power-range test engines, RAM ONLY (reboot restores the saved truck),
+        // load untouched. '_' = stock (level 0), '`' = tier-1 turbo on the stock map (level 1).
+        case '_': case '`': {
+            static const float ST[8] = {2.0f,2.5f,3.0f,3.5f,4.0f,4.5f,5.0f,5.5f};
+            Engine.parts = EngineSim::Parts(); if (c == '`') Engine.parts.turbo = 1;
+            Engine.applyParts(); Engine.boostMax = 28.0f;
+            for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.0f; Engine.timMap[i] = ST[i]; }
+            Serial.printf("[demo] power level %d engine (ram only)\n", Engine.powerLevel()); } break;
         case ' ': throttle01 = 0; g_benchStick = 0.5f; break;
         case 'b': brake01 = (brake01 > 0.05f) ? 0.0f : 0.8f; break;
         case 'l': bHead = !bHead; break;
@@ -253,6 +331,38 @@ static void benchKeys() {
                                 (int)Cfg.hydMode, (int)Hyd.on(), Hyd.pressPsi(), Hyd.tempF(),
                                 Hyd.pos(0), Hyd.pos(1), Hyd.pos(2), Hyd.pos(3), Hyd.ptoLoad(), Engine.rpm());
                   break;
+        case 'B': capBegin(); break;
+        case '?': diagDump(); break;
+        // '$' = MAX HP TUNE on THIS truck, saved: fuel 1.60 and +8 degrees in every
+        // cell, wastegate 120 psi, 3000 hp power class. It WILL melt if you lean on it.
+        case '$': for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.60f; Engine.timMap[i] = 8.0f; }
+                  Engine.boostMax = 120.0f; Engine.setRacePower(2); Web.saveAll();
+                  Serial.println("[setup] MAX HP TUNE: fuel 1.60, timing +8, wastegate 120, 3000hp class - saved"); break;
+        case '!': Cfg.combinedRearLights = 1.0f; Cfg.steerSignalEnabled = 1.0f; Web.saveAll();
+                  Serial.println("[setup] combined rear ON, steering signals ON, saved"); break;
+        case ';': EngAudio.outDrive = fmaxf(0.0f, EngAudio.outDrive - 0.5f); Serial.printf("[snd] drive %.1f\n", EngAudio.outDrive); break;
+        case ':': EngAudio.outDrive = fminf(8.0f, EngAudio.outDrive + 0.5f); Serial.printf("[snd] drive %.1f\n", EngAudio.outDrive); break;
+        // DEMO keys: change the truck IN RAM ONLY (no saveParts, no commit) -
+        // a reboot puts back whatever is saved. 'A' = bone stock street truck,
+        // 'E' = every part at its top tier + the 3000hp race class on the safe tune.
+        case 'A': Engine.parts = EngineSim::Parts(); Engine.applyParts();
+                  Engine.setRacePower(0); Engine.setRaceMode(false); Engine.setLoadLevel(0);
+                  { static const float ST[8] = {2.0f,2.5f,3.0f,3.5f,4.0f,4.5f,5.0f,5.5f};
+                    for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.0f; Engine.timMap[i] = ST[i]; } }
+                  Serial.println("[demo] STOCK (ram only)"); break;
+        case 'E': Engine.parts.rods = Engine.parts.pistons = Engine.parts.turbo = Engine.parts.ic = Engine.parts.fuel = 2;
+                  Engine.applyParts();
+                  Engine.setRaceGears(5, 7, 10, 9); Engine.setRacePower(2); Engine.setLoadLevel(0); Engine.setRaceMode(true);
+                  for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.50f; Engine.timMap[i] = 8.0f; }
+                  Serial.println("[demo] MAX HP (ram only)"); break;
+        case '{': EngAudio.spkPunch = fmaxf(0.0f, EngAudio.spkPunch - 0.5f); Serial.printf("[snd] punch %.1f\n", EngAudio.spkPunch); break;
+        case '}': EngAudio.spkPunch = fminf(4.0f, EngAudio.spkPunch + 0.5f); Serial.printf("[snd] punch %.1f\n", EngAudio.spkPunch); break;
+        case '<': EngAudio.spkHp = fmaxf(0.0f, EngAudio.spkHp - 20.0f); Serial.printf("[snd] bass cut %.0f Hz\n", EngAudio.spkHp); break;
+        case '>': EngAudio.spkHp = fminf(400.0f, EngAudio.spkHp + 20.0f); Serial.printf("[snd] bass cut %.0f Hz\n", EngAudio.spkHp); break;
+        case '-': EngAudio.outBoost = fmaxf(1.0f, EngAudio.outBoost - 0.1f); Serial.printf("[snd] boost %.1f\n", EngAudio.outBoost); break;
+        case '=': EngAudio.outBoost = fminf(3.0f, EngAudio.outBoost + 0.1f); Serial.printf("[snd] boost %.1f\n", EngAudio.outBoost); break;
+        case 'U': Cfg.battProtect = 0.0f;       // bench only, NOT saved: lets the engine run on USB power for a capture
+                  Serial.println("[batt] protection off until reboot"); break;
         case 'u': Serial.printf("[batt] pack %.2f V (%.2f V/cell, %uS)  soc %.0f%%  BEC %.2f V  state %s  protection %s  trim %.3f\n",
                                 Batt.volts(), Batt.cells() ? Batt.volts() / Batt.cells() : 0.0f, Batt.cells(),
                                 Batt.soc() * 100.0f, Batt.bec(), Batt.stateName(),
@@ -373,14 +483,48 @@ static void benchKeys() {
     }
 }
 
+void rcCalStart() {                                   // SET NEUTRAL / serial '%': forget the old travel, learn again
+    g_calLoaded = true; g_calOn = true; g_thrUp = 150.0f; g_thrDn = 150.0f; g_calDirty = millis() | 1;
+}
+
 static void readRc() {
     uint16_t thrPwm  = RC.ch(Chan.of(CH_THROTTLE));
     uint16_t gearPwm = RC.ch(Chan.of(CH_GEAR));
 
-    throttle01 = (thrPwm > 1500) ? fminf((thrPwm - 1500) / 500.0f, 1.0f) : 0.0f;   // capped: some radios send >2000 us
-    // Clamped: at a 988us endpoint this reached 1.27, so the last 27% of back
-    // stick did nothing and escBrake left its documented 0..1 range.
-    brake01    = (thrPwm < 1470) ? fminf((1470 - thrPwm) / 380.0f, 1.0f) : 0.0f;
+    // NEUTRAL IS A SETTING, not 1500. A Radiolink trigger does not rest where a
+    // FlySky stick does, and with a fixed 1500 the truck either sat on a little
+    // throttle or dragged the brake. thrCenter is where the stick rests (SET
+    // NEUTRAL on the page captures it), thrDead is the slack either side.
+    // Throttle is capped: some radios send >2000 us. Brake is clamped: at a
+    // 988 us endpoint it reached 1.27 and escBrake left its 0..1 range.
+    {
+        float c  = constrain(Cfg.thrCenter, 1300.0f, 1700.0f);
+        float db = constrain(Cfg.thrDead, 5.0f, 150.0f);
+        float up = (float)thrPwm - (c + db), dn = (c - db) - (float)thrPwm;
+        // END POINTS ARE LEARNED (Mat 2026-12-16: "this remote has a small throw").
+        // Full throttle was assumed to be 500 us from centre and full brake 380.
+        // A short-throw trigger never gets there, so it topped out at 60-70% -
+        // and expo, which bends the curve below 1.0, cut that down further.
+        // After SET NEUTRAL the travel is measured instead: the furthest the
+        // stick has been each way IS 100%. Kept across power cycles.
+        if (!g_calLoaded) {
+            g_calLoaded = true;
+            Preferences p; if (p.begin("rccal", true)) { g_calOn = p.getBool("on", false); g_thrUp = p.getFloat("up", 150.0f); g_thrDn = p.getFloat("dn", 150.0f); p.end(); }
+        }
+        if (g_calOn) {
+            if (up > g_thrUp + 4.0f && up < 700.0f) { g_thrUp = up; g_calDirty = millis() | 1; }
+            if (dn > g_thrDn + 4.0f && dn < 700.0f) { g_thrDn = dn; g_calDirty = millis() | 1; }
+        }
+        if (g_calDirty && millis() - g_calDirty > 3000 && !Engine.running()) {   // not while the engine sound is playing
+            Preferences p; p.begin("rccal", false); p.putBool("on", g_calOn); p.putFloat("up", g_thrUp); p.putFloat("dn", g_thrDn); p.end();
+            g_calDirty = 0;
+            Serial.printf("[rccal] saved: throttle travel %.0f us, brake travel %.0f us\n", g_thrUp, g_thrDn);
+        }
+        const float fullUp = g_calOn ? fmaxf(g_thrUp * 0.96f, 100.0f) : (500.0f - db);
+        const float fullDn = g_calOn ? fmaxf(g_thrDn * 0.96f, 100.0f) : 380.0f;
+        throttle01 = (up > 0) ? fminf(up / fullUp, 1.0f) : 0.0f;
+        brake01    = (dn > 0) ? fminf(dn / fullDn, 1.0f) : 0.0f;
+    }
 
     // P / R / D selector with hysteresis, so a stick sitting on a boundary
     // cannot chatter between states. RC manual shifting was left out on purpose:
@@ -459,6 +603,13 @@ static void readRc() {
 
     uint16_t lp = RC.ch(Chan.of(CH_LIGHTS));
     uint16_t st = RC.ch(Chan.of(CH_STEERING));
+    // CH1 HEADER = STEERING, ALWAYS (Mat: "dedicate ch1 on board for steering,
+    // it will always be pass through even on sbus"). The steering servo lead
+    // passes through CH1, so whenever a pulse is live there it IS the steering
+    // - turn signals, gestures, suspension all follow it - and the serial
+    // stream's steering channel is only the fallback when nothing is plugged in.
+    // (In PWM mode the channel map already decides which header is steering.)
+    if (RC.mode() != RC_PWM) { uint16_t hs = RC.headerUs(0); if (hs) st = hs; }
     uint16_t ap = RC.ch(Chan.of(CH_AUX));
     bHead   = lp > Cfg.pwmLightsOn;
     bHigh   = lp > 1800;
@@ -466,8 +617,25 @@ static void readRc() {
     // CH_BRAKE is NOT the park brake. The gear selector's PARK position is, the
     // same way the beier firmware does it - wiring both meant a CH_BRAKE switch
     // could release park while the gear lever still read PARK.
-    bBeacon = ap > 1650;
-    bHaz    = ap < 1350;
+    // SHIFT SWITCH. While it is on: the horn button toggles the JAKE (no horn),
+    // and each flick ON of the lights switch steps beacon -> hazards -> off.
+    // The lights themselves hold whatever they were doing. Engine and gear are
+    // deliberately untouched by shift.
+    static uint8_t shAux = 0;            // 0 off, 1 beacon, 2 hazards
+    {
+        static bool hornPrev = false, litePrev = false;
+        const bool sh = Chan.shift() != CM_UNUSED && RC.ch(Chan.shift()) > 1600;
+        const bool liteNow = litePrev ? (lp > Cfg.pwmLightsOn - 40.0f) : (lp > Cfg.pwmLightsOn + 40.0f);
+        if (sh != g_shifted) { g_shifted = sh; Serial.printf("[shift] %s\n", sh ? "ON" : "off"); }
+        else if (sh) {
+            if (bHorn && !hornPrev) WebCtl.jakeCycle = true;
+            if (liteNow && !litePrev) { shAux = (shAux + 1) % 3; Serial.printf("[shift] aux %u\n", shAux); }
+        }
+        hornPrev = bHorn; litePrev = liteNow;
+        if (sh) bHorn = false;
+    }
+    bBeacon = ap > 1650 || shAux == 1;
+    bHaz    = ap < 1350 || shAux == 2;
 
     g_steerPwm = st;
 
@@ -484,11 +652,39 @@ static void readRc() {
         static int lastInd = 0, side = 0;
         static uint32_t sideSince = 0, centreSince = 0;
         float thr = Cfg.steerSignalThreshold;
-        int dir = (st > 1500 + thr) ? 1 : (st < 1500 - thr ? -1 : 0);
+        // LEARN THE WHEEL'S REAL CENTRE. Mat's Radiolink rests at ~1390 us, not
+        // 1500 (measured), so a 290 us threshold put LEFT 180 us from rest and
+        // RIGHT 400 away. Wherever the wheel sits still for 2 s, within 150 us
+        // of 1500, is centre.
+        static float ctrF = 1500.0f, holdAt = 1500.0f; static uint32_t stillSince = 0;
+        // Start from where the wheel IS, not 1500: with 1500 assumed, a wheel
+        // resting at 1400 read as 100 us of left lock for the first two seconds
+        // of every boot (measured: a blinker on and a hazard gesture at rest).
+        static bool ctrSeeded = false;
+        if (!ctrSeeded && RC.active()) { ctrSeeded = true; if (fabsf((float)st - 1500.0f) < 150.0f) { ctrF = (float)st; holdAt = ctrF; } stillSince = now; }
+        if (fabsf((float)st - holdAt) > 12.0f) { holdAt = (float)st; stillSince = now; }
+        else if (now - stillSince > 2000 && fabsf(holdAt - 1500.0f) < 150.0f) ctrF = holdAt;   // 150: a held turn that trips the blinker is always further out than this
+        const int ctr = (int)(ctrF + 0.5f);
+        // Which way is LEFT depends on the radio and its reverse switch (Mat:
+        // "left on the thing is not left signal"), so it is a setting.
+        // Swapped is the DEFAULT (Mat: "make sure the signals are reversed default").
+        // Only an explicit 0 from the page's switch means not swapped.
+        const int sgn = (Chan.of(CH_SIGREV) != 0) ? -1 : 1;
+        // ...AND ITS REAL THROW. The threshold was a fixed distance in us; on a
+        // short-throw wheel one side could not reach it at all, so that blinker
+        // never came on and the other one "stuck" (Mat: "when i steer left to
+        // right it holds the last signal"). The furthest the wheel has been each
+        // way is remembered, and the threshold is never more than 55% of it.
+        static float throwHi = 0.0f, throwLo = 0.0f;
+        { float d = (float)st - ctrF; if (d > throwHi && d < 700.0f) throwHi = d; if (-d > throwLo && -d < 700.0f) throwLo = -d; }
+        // only once a real lock has been seen that side (200 us+); small wobble is not a throw
+        const float thrHi = (throwHi > 200.0f) ? fminf(thr, throwHi * 0.55f) : thr;
+        const float thrLo = (throwLo > 200.0f) ? fminf(thr, throwLo * 0.55f) : thr;
+        int dir = sgn * ((st > ctr + thrHi) ? 1 : (st < ctr - thrLo ? -1 : 0));
         if (Cfg.steerSignalEnabled > 0.5f && !g_hydDrive) {  // a crane on the drive sticks owns the steering stick
             if (dir != side) { side = dir; sideSince = now; }
             if (dir != 0 && now - sideSince >= (uint32_t)Cfg.steerSignalHoldMs) lastInd = dir;
-            if (abs((int)st - 1500) < thr * 0.5f) { if (!centreSince) centreSince = now; }
+            if (abs((int)st - ctr) < fminf(thrHi, thrLo) * 0.5f) { if (!centreSince) centreSince = now; }
             else centreSince = 0;
             if (lastInd && centreSince && now - centreSince > 800) lastInd = 0;
 
@@ -496,7 +692,10 @@ static void readRc() {
             static int  tapSide = 0, taps = 0;
             static bool atLock = false;
             static uint32_t lockIn = 0, lastTap = 0;
-            int lock = (st > 1900) ? 1 : (st < 1100 ? -1 : 0);
+            // full lock = 88% of the throw actually seen that side (was a fixed 1900 / 1100)
+            const float lkHi = (throwHi > 200.0f) ? ctrF + throwHi * 0.88f : 1900.0f;
+            const float lkLo = (throwLo > 200.0f) ? ctrF - throwLo * 0.88f : 1100.0f;
+            int lock = sgn * ((st > lkHi) ? 1 : (st < lkLo ? -1 : 0));
             if (lock && !atLock) {
                 atLock = true; lockIn = now;
                 if (lock != tapSide) { tapSide = lock; taps = 0; }
@@ -537,6 +736,15 @@ static void pedalTrace() {
 }
 static float g_escMin = 3000.0f;   // lowest ESC pulse since the last heartbeat
 static void heartbeat() {
+    if (g_fastTrace) {
+        static uint32_t lt = 0;
+        if (millis() - lt >= 40) { lt = millis();
+            Serial.printf("[tr] %lu rpm %.0f thr %.2f fuel %.2f tq %.0f boost %.1f jk %d fk %.2f g %d mph %.1f sh %d\n",
+                          (unsigned long)lt, Engine.rpm(), throttle01, Engine.dbgFuel(), Engine.dbgTq(), Engine.boostPsi(),
+                          Engine.jakeEngaged() ? 1 : 0, Engine.fuelOnK(), Engine.dbgGear(), Engine.speedMph(), Engine.inShift() ? 1 : 0);
+        }
+        return;
+    }
     static uint32_t last = 0;
     if (millis() - last < 1000) return;
     last = millis();
@@ -555,16 +763,19 @@ static void heartbeat() {
                  Engine.blipping() ? '<' : '>', Engine.shiftTarget(),
                  Engine.blipping() ? "*" : "");
 
+    const float outRms = EngAudio.outSqN ? sqrtf(EngAudio.outSq / (float)EngAudio.outSqN) : 0.0f;
+    EngAudio.outSq = 0.0f; EngAudio.outSqN = 0;
     Serial.printf("[%s] rpm %4.0f  %4.1fmph  g%u%-5s load %.2f  boost %4.1f  "
-                  "%5.1fF | esc %4.0f (min %4.0f)%s | pk %.2f  drive %.2f  clip %3.0f%%  cpu %3.0f%%  xrun %lu  %s\n",
+                  "%5.1fF | esc %4.0f (min %4.0f)%s | pk %.2f  out %.2f  rms %.3f  drive %.2f  clip %3.0f%%  cpu %3.0f%%  xrun %lu  %s\n",
                   RC.modeName(), Engine.rpm(), Engine.speedMph(), Engine.gear(),
                   shiftTag,
                   Engine.load(), Engine.boostPsi(), Engine.coolantF(),
                   Out.escMicros(), g_escMin, inReverse ? " R" : (brake01 > 0.05f ? " BRK" : ""),
-                  Audio.peak(), EngAudio.takeDrive(), EngAudio.clipping() * 100.0f,
+                  Audio.peak(), EngAudio.outFinalPeak, outRms, EngAudio.takeDrive(), EngAudio.clipping() * 100.0f,
                   Audio.cpuFrac() * 100.0f, (unsigned long)Audio.underruns(),
                   Pack.loaded() ? "sampled" : "synth");
     g_escMin = 3000.0f;
+    EngAudio.outFinalPeak = 0.0f;      // "out" = the peak of the last second
 }
 
 // ---------------------------------------------------------------------------
@@ -653,6 +864,52 @@ void setup() {
 }
 
 void loop() {
+    RC.setForce((uint8_t)(Cfg.rcProto + 0.5f));   // receiver-type dropdown; acts only on a change
+    capDump();
+    // with a live receiver the bench keys are off; B (audio capture) still works
+    if (RC.everSaw() && Serial.available()) {
+        switch (Serial.read()) {
+            case 'B': capBegin(); break;
+            case '?': diagDump(); break;
+            // '$' = MAX HP TUNE on THIS truck, saved: fuel 1.60 and +8 degrees in every
+            // cell, wastegate 120 psi, 3000 hp power class. It WILL melt if you lean on it.
+            case '$': for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.60f; Engine.timMap[i] = 8.0f; }
+                      Engine.boostMax = 120.0f; Engine.setRacePower(2); Web.saveAll();
+                      Serial.println("[setup] MAX HP TUNE: fuel 1.60, timing +8, wastegate 120, 3000hp class - saved"); break;
+            case '&': { float was = Lope.grainHi; if (Lope.grainHi < 1500.0f) { Lope.grainHi = 1500.0f; lopeSave(); }
+                        Serial.print("[setup] lope fade point was "); Serial.print(was, 0); Serial.print(" rpm, now "); Serial.println(Lope.grainHi, 0); } break;
+            // '@' + function letter + digit: put a function on a channel and save.
+            //   S steering  T throttle  G gear  E engine  L lights  H horn  J jake  A aux  X shift
+            //   digit 1-8 = that channel, 0 = not used.   e.g.  @L4
+            case '@': { delay(30); int f = Serial.read(), c = Serial.read();
+                        if (f == 'X' && c >= '0' && c <= '8') {
+                            Chan.setShift(c == '0' ? CM_UNUSED : (uint8_t)(c - '1'));
+                            Serial.printf("[setup] shift -> channel %c, saved\n", c); break; }
+                        static const char FN[] = "STGELHJA";
+                        static const uint8_t ID[] = { CH_STEERING, CH_THROTTLE, CH_GEAR, CH_ENGINE, CH_LIGHTS, CH_HORN, CH_JAKE, CH_AUX };
+                        const char *q = (f > 0) ? strchr(FN, f) : nullptr;
+                        if (q && c >= '0' && c <= '8') {
+                            Chan.set(ID[q - FN], c == '0' ? CM_UNUSED : (uint8_t)(c - '1')); Web.saveAll();
+                            Serial.printf("[setup] %c -> channel %c, saved\n", f, c);
+                        } else Serial.println("[setup] bad @ command"); } break;
+            // '%' = radio setup: neutral from where the trigger rests now, start
+            // learning the throttle/brake end points, turn-signal threshold 150. Saved.
+            case '%': { uint16_t us = RC.ch(Chan.of(CH_THROTTLE));
+                        if (us >= 1300 && us <= 1700) Cfg.thrCenter = (float)us;
+                        rcCalStart(); Cfg.steerSignalThreshold = 150.0f; Web.saveAll();
+                        Serial.printf("[setup] neutral %.0f us, end points learning, signal threshold 150, saved\n", Cfg.thrCenter); } break;
+            case '^': Chan.set(CH_SIGREV, Chan.of(CH_SIGREV) != 0 ? 0 : 1); Web.saveAll();
+                      Serial.printf("[setup] turn signals %s, saved\n", Chan.of(CH_SIGREV) != 0 ? "SWAPPED" : "normal"); break;
+            // '!' = switch on the two things a rear-lamps-only truck needs and SAVE
+            // them (Mat: "i just want the dam thing to work").
+            case '!': Cfg.combinedRearLights = 1.0f; Cfg.steerSignalEnabled = 1.0f;
+                      Web.saveAll();
+                      Serial.println("[setup] combined rear ON, steering signals ON, saved"); break;
+            case 'U': Cfg.battProtect = 0.0f; Serial.println("[batt] protection off until reboot"); break;
+            case ';': EngAudio.outDrive = fmaxf(0.0f, EngAudio.outDrive - 0.5f); Serial.printf("[snd] drive %.1f\n", EngAudio.outDrive); break;
+            case ':': EngAudio.outDrive = fminf(8.0f, EngAudio.outDrive + 0.5f); Serial.printf("[snd] drive %.1f\n", EngAudio.outDrive); break;
+        }
+    }
     RC.poll();
 
     uint32_t nowUs = micros();
@@ -691,6 +948,10 @@ void loop() {
     {
         float e = Cfg.throttleExpo, t = throttle01;
         if (e > 0.001f) throttle01 = e * t * t * t + (1.0f - e) * t;
+        // the brake side gets the same curve (it had none): light braking is
+        // fine, full stick is still full brake
+        float b = brake01;
+        if (e > 0.001f && b < 1.0f) brake01 = e * b * b * b + (1.0f - e) * b;
     }
 
     // Every pass, not just at boot. Setting this once in setup() meant the
@@ -892,7 +1153,41 @@ void loop() {
     // takeMeltEvent() had no caller anywhere in the tree. Read it before the
     // stop trigger so a meltdown can be told apart from a normal key-off.
     bool melted = Engine.takeMeltEvent();
+#if HAVE_BANG
+    // THE BANG (Mat 2026-12-16: "add a baked in bang or something so you know it
+    // just blew up"). A real recording, in its own slot so the wind-down still
+    // plays under it.
+    if (melted) {
+        static Layer bang; bang.data = (int16_t *)BANG_PCM; bang.len = BANG_LEN; bang.rate = BANG_RATE;
+        EngAudio.playShot(&bang, 4.0f, DC_SHOT_FIRE);
+        Serial.println("[engine] BANG - it blew up");
+    }
+#endif
+    // A BLOWN ENGINE STILL CRANKS, IT JUST NEVER FIRES. Engine.start() refuses a
+    // dead engine, so flipping the start switch did nothing at all - no sound,
+    // no clue why (Mat: "you cant crank it, it should just loop the starter").
+    // Now the starter winds up and churns for as long as the switch is held on.
+    {   static int dead = 0; static float deadT = 0; static bool onPrev = false;
+        const bool blown = Engine.health() <= 8.0f;
+        if (engineOn && !onPrev && blown && !Engine.running() && haveSeq) {
+            dead = 1; deadT = 0; EngAudio.playShot(&Pack.shStarter, Cfg.volStartup * 2.50f, DC_SHOT_ENG);
+        }
+        if (dead) {
+            deadT += dt;
+            if (!engineOn || !blown) { EngAudio.stopSlot(DC_SHOT_CRANK); EngAudio.stopSlot(DC_SHOT_ENG); dead = 0; }
+            else if (dead == 1 && deadT >= 0.75f * (float)Pack.shStarter.len / Pack.shStarter.rate) {
+                EngAudio.playShot(&Pack.shCrank, Cfg.volStartup * 2.20f, DC_SHOT_CRANK, true);   // looped: churns until the switch comes off
+                dead = 2;
+            }
+        }
+        onPrev = engineOn;
+    }
     if (Engine.takeStopTrig()) {
+        // On a blow-up the wind-down sample is NOT played over the bang when the
+        // bang exists. It went in at 26x into the same soft clipper, which buried
+        // the bang for the first second (Mat: "the blowup effect didnt play till
+        // like a second after"). The bang IS the death now.
+        if (!(melted && HAVE_BANG))
         EngAudio.playShot(&Pack.shStop,
                           Cfg.volShutdown * (melted ? 26.00f : 18.00f), DC_SHOT_ENG);
         tickHeat = 1.0f; tickTimer = 1.6f;   // first tick lands inside stop.wav
@@ -937,7 +1232,20 @@ void loop() {
         escBrake = brake01;
         if (Engine.jakeRetarding() && Engine.jakeAmt() > escBrake) escBrake = Engine.jakeAmt();
     }
-    Out.drive(Engine.speedFrac(), Engine.reverseFrac(), inReverse, escBrake);
+    // SPEED MATCH (Mat, brushed 80T: "slower than sound and not responding in
+    // race mode"). The pulse is proportional to sim road speed, sized for a
+    // fast motor: full ESC only at 65 sim-mph, or ~159 in race mode, so a slow
+    // motor got a few us over the start point for most of a run. This scales
+    // how much motor each sim-mph buys; it tops out at full ESC.
+    float match = constrain(Engine.raceMode() ? Cfg.raceSpeedMatch : Cfg.speedMatch, 50.0f, 600.0f) / 100.0f;
+    // ENGINE NOT RUNNING = MOTOR OFF (Mat: "when the engine dies it needs to
+    // stop... almost into a wall"). The sim truck coasts for a long time after
+    // a stall, a melt, a dry tank or key-off, and the ESC was following that
+    // coast-down - so the real truck kept driving with a dead engine. Now a
+    // dead engine sends neutral straight away, whatever the sim's road speed.
+    bool live = Engine.running();
+    Out.drive(live ? fminf(Engine.speedFrac() * match, 1.0f) : 0.0f,
+              live ? Engine.reverseFrac() : 0.0f, inReverse, live ? escBrake : 1.0f);
     if (Out.escMicros() < g_escMin) g_escMin = Out.escMicros();   // lowest pulse this second (heartbeat)
 
     // ---- lights ----
@@ -945,14 +1253,41 @@ void loop() {
     // Light mode is a rotary switch: 0 OFF, 1 MARK, 2 ROOF, 3 HEAD, 4 FULL.
     // The RC lights channel and the page's LIGHTS button each pick one; the
     // higher wins, so the button can add lights but never kill the radio's.
-    uint8_t rcLight = bHead ? (bHigh ? 4 : 3) : 0;
+    // THE RADIO'S LIGHT SWITCH: ON / OFF, AND A DOUBLE FLICK CHANGES THE MODE
+    // (Mat 2026-12-16: "on and off normal but if i double press it cycles the
+    // next mode"). Switch up = lights on in the selected mode, down = off.
+    // Flick it on-off-on inside 0.8 s and it moves to the next mode and stays
+    // on: full > markers > roof > head > full. Starts at full after power-up.
+    // (My two earlier versions: three fixed positions, then every flick = next.)
+    uint8_t rcLight = 0;
+    if (!RC.everSaw()) rcLight = bHead ? (bHigh ? 4 : 3) : 0;                 // bench keys
+    else if (Chan.of(CH_LIGHTS) != CM_UNUSED && RC.active()) {
+        static bool swOn = false, swSeeded = false; static uint32_t lastOnMs = 0; static uint8_t sel = 4;
+        uint16_t lpw = RC.ch(Chan.of(CH_LIGHTS));
+        const float onAt = Cfg.pwmLightsOn;                                  // 1300: middle and top of a 3-position switch are both ON
+        if (!swSeeded) { swOn = lpw > onAt; swSeeded = true; }
+        // shift on: the switch is stepping beacon/hazards, so the lights hold.
+        // Coming back out, take the switch position quietly - no flick counted.
+        static bool wasShift = false;
+        if (g_shifted) wasShift = true;
+        else if (wasShift) { wasShift = false; swOn = lpw > onAt; lastOnMs = 0; }
+        if (g_shifted) { }
+        else if (!swOn && lpw > onAt + 40.0f) {
+            swOn = true; uint32_t nowL = millis();
+            if (lastOnMs && nowL - lastOnMs < 800) { sel = (sel >= 4) ? 1 : sel + 1; lastOnMs = 0;
+                Serial.printf("[lights] double flick -> mode %u\n", sel); }
+            else lastOnMs = nowL;
+        } else if (swOn && lpw < onAt - 40.0f) swOn = false;
+        rcLight = swOn ? sel : 0;
+    }
     uint8_t lightMode = rcLight > g_webLight ? rcLight : g_webLight;
     WebCtl.lightModeNow = lightMode;
     Lite.aux1 = (AuxFunc)constrain((int)Cfg.aux1Func, 0, 6);
     Lite.aux2 = (AuxFunc)constrain((int)Cfg.aux2Func, 0, 6);
 
     LightState ls;
-    ls.running  = engineOn;
+    // engine-running marker lights only when there is NO light switch to obey
+    ls.running  = engineOn && (!RC.everSaw() || Chan.of(CH_LIGHTS) == CM_UNUSED);
     ls.park     = lightMode >= 1;
     ls.head     = lightMode >= 3;
     ls.highBeam = lightMode >= 4;
@@ -1013,6 +1348,14 @@ void loop() {
     float audLoad = Engine.load();
     Audio.setState(Engine.rpm(), audLoad, Engine.boostPsi(),
                    Engine.jakeRetarding(), engineOn);
+    // THE AIR HORN RUNS ON AIR (Mat 2026-12-16: tank empty = "the air horn dont
+    // work"). It needs 20 psi to sound and uses about 2 psi a second, so with
+    // the engine off it runs the tank down like the brakes do.
+    {   static uint32_t hornMs = 0; uint32_t nowH = millis();
+        float dtH = (nowH - hornMs) * 0.001f; hornMs = nowH; if (dtH > 0.1f) dtH = 0.1f;
+        if (bHorn && Engine.airPsi() < 20.0f) bHorn = false;
+        if (bHorn && EngAudio.hornSounding()) Engine.useAir(2.0f * dtH);   // only while it is actually sounding
+    }
     Audio.setHorn(bHorn);
 
     // ---- action one-shots ----

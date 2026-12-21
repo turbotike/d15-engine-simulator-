@@ -80,6 +80,20 @@ public:
     // baked in (HydSamples.h / DangerClip.h present) uses the card's copy first.
     Layer hydPump, hydFlow, shDanger;
 
+    // OPTIONAL LOPE TRACK (2026-12-20): lopeidle.wav in the pack folder - a real
+    // recording of THIS engine loping at idle, 16-bit WAV, a few seconds or
+    // more. Loaded like everything else, then cut at load into its natural
+    // swells (lopeCut[] = the quiet trough between two swells) and levelled
+    // against the idle rungs. EngineAudio replays the swells in a random order
+    // whenever the engine is loping (big injectors), so it never sounds looped.
+    // Manifest line, optional:   lopeidle <rpm> <file>   - the rpm the recording
+    // idles at. Without it the file is found by name and plays at its recorded
+    // speed at a warm idle. No file = the pulse lope alone, as before.
+    static const int LOPE_MAX_CUT = 48;
+    Layer    lopeIdle;
+    uint32_t lopeCut[LOPE_MAX_CUT] = {0};
+    int      nLopeCut = 0;                  // swells = nLopeCut - 1; under 4 = not usable
+
 private:
     bool loadManifest(const char *dir);
     bool loadPak(const char *dir);

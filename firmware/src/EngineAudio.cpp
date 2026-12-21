@@ -16,6 +16,12 @@
 #else
 #define HAVE_BAKED_HYD 0
 #endif
+#if __has_include("LopeGrains.h")
+#include "LopeGrains.h"
+#define HAVE_GRAINS 1
+#else
+#define HAVE_GRAINS 0
+#endif
 #if __has_include("DangerClip.h")
 #include "DangerClip.h"
 #define HAVE_BAKED_DANGER 1
@@ -185,6 +191,10 @@ static inline float clampf(float x, float a, float b) { return x < a ? a : (x > 
 #define LS_K     0.01818f
 #define LS_BOOST 0.778f
 #define PULSE_LP_K 0.0211f
+// The output stage now lifts everything above 500 Hz (spkPunch) and squashes it
+// (outDrive), which brought the turbo up far more than the engine. Mat 2026-12-16:
+// "turn the turbo volume down". A fixed trim, so the saved slider keeps its meaning.
+#define TURBO_TRIM 0.5f
 #define DANGER_GAIN 1.4f    // straight onto the output: clip RMS ~0.31, peaks soft-limited to ~0.95 of full scale  // one-pole ~150 Hz at 44.1 kHz (pulse-lope bass)
 
 #define HORN_FADE_MS   600.0f
@@ -247,7 +257,7 @@ static inline float pinc(float rpm, const Layer &L, float revPitch) {
     // Browser clamps playbackRate to 0.5..2.1 on BOTH ladders. 0.35..2.6
     // let the outermost rungs stretch past where this resampler's own
     // note says the error becomes genuine aliasing.
-    return clampf((rpm / L.rpm) * revPitch * (L.rate / DC_OUT_RATE), 0.5f, 2.1f);
+    return clampf((rpm / L.rpm) * revPitch * (L.rate / DC_OUT_RATE), 0.5f, 3.2f);   // was 2.1: one low-rpm recording now carries to the top of the revs (Mat 2026-12-16, single real exhaust hold)
 }
 
 // read a layer into L/R (mono layers duplicate L)
@@ -309,8 +319,16 @@ int16_t IRAM_ATTR EngineAudio::dangerNext() {
 
 // x / (1 + 0.3|x|) without the divide: 1/(1+a) ~ 1 - a + a^2 - a^3, a = 0.3|x| <= 0.9
 static inline __attribute__((always_inline)) float pulseSoft(float x) {
-    float a = 0.3f * fabsf(x); if (a > 0.9f) a = 0.9f;
-    return x * (1.0f - a + a * a - a * a * a);
+    // 2026-12-16 (Mat: "some clipping with the lope sound"). This WAS the
+    // truncated series 1 - a + a^2 - a^3 for 1/(1+a), a = 0.3|x|. The series
+    // stops tracking past a ~ 0.5 and the result is NOT MONOTONIC: the output
+    // peaks at 1.09 for x = 2.1, then FOLDS BACK to 0.54 at x = 3. A x5 CHUG
+    // with bass and the 1.5 layer gain reaches 4+, so the top of every big hit
+    // was turned inside out - a wavefolder, heard as clipping on the lope only.
+    // Parabolic soft clip instead: same slope at zero, flat-topped at 1.25 from
+    // x = 2.5 up, never comes back down, still no divide.
+    float a = fabsf(x); if (a > 2.5f) a = 2.5f;
+    return (x > 2.5f) ? 1.25f : (x < -2.5f) ? -1.25f : x * (1.0f - 0.2f * a);
 }
 
 // ---- the pulse lope's random walk. "It has to be properly random": the
@@ -385,6 +403,10 @@ static LopeKey LOPE_KEYS[] = {
     {"kickms", &Lope.kickMs, 20, 800}, {"life", &Lope.life, 0, 0.8f},   {"eng", &Lope.eng, 0, 2},
     {"exh", &Lope.exh, 0, 2},         {"limcut", &Lope.limCut, 0, 1},   {"limpop", &Lope.limPop, 1, 8},
     {"limbass", &Lope.limBass, 0, 6},  {"body", &Lope.body, 0, 1.5f},    {"bodyms", &Lope.bodyMs, 10, 600},
+    {"sw", &Lope.sw, 1, 5},           {"swvar", &Lope.swVar, 0, 1.5f},  {"swms", &Lope.swMs, 120, 1000},
+    {"swjit", &Lope.swJit, 0, 0.4f},  {"swrise", &Lope.swRise, 0.15f, 0.85f}, {"swpit", &Lope.swPit, 0, 0.2f},
+    {"swbass", &Lope.swBass, 0, 4},
+    {"grain", &Lope.grain, 0, 2},     {"grainhi", &Lope.grainHi, 700, 2100}, {"grainjit", &Lope.grainJit, 0, 0.15f},
 };
 bool lopeSet(const char *key, const char *val) {
     if (!strcmp(key, "pat")) {
@@ -400,6 +422,11 @@ bool lopeSet(const char *key, const char *val) {
         *K.v = constrain(v, K.lo, K.hi); return true;
     }
     return false;
+}
+void EngineAudio::capStart() {
+    if (!capBuf) capBuf = (int16_t *)ps_malloc(3 * CAP_LEN * sizeof(int16_t));
+    if (!capBuf) { Serial.println("[cap] no memory"); return; }
+    capReady = false; capN = 0; capOn = true;
 }
 void lopePrint() {
     Serial.print("[lope]");
@@ -424,6 +451,42 @@ void EngineAudio::stopSlot(uint8_t slot) {
     for (int i = 0; i < DC_SHOT_VOICES; i++)
         if (_sv[i].active() && _sv[i].slot == slot) { _sv[i].rel = true; _sv[i].loop = false; }
 }
+// Work out where the horn sample can loop. Runs on the main loop (from setHorn),
+// once per sample - never in the render.
+void EngineAudio::hornPrepare() {
+    if (hornFor == Pack.horn.data) return;
+    hornFor = Pack.horn.data; hornLs = hornLe = hornXf = 0;
+    if (!Pack.horn.ok()) return;
+    const int16_t *d = Pack.horn.data; const uint32_t n = Pack.horn.len; const float sr = Pack.horn.rate;
+    const uint32_t fr = (uint32_t)(sr * 0.02f); if (fr < 64 || n < fr * 30) return;        // under 0.6 s: leave it
+    // level in 20 ms frames
+    const uint32_t nf = n / fr; float pk = 0.0f;
+    static float lv[512]; const uint32_t m = nf < 512 ? nf : 512;
+    for (uint32_t k = 0; k < m; k++) { float s = 0; const int16_t *p = d + k * fr; for (uint32_t i = 0; i < fr; i += 4) { float v = p[i]; s += v * v; } lv[k] = s; if (s > pk) pk = s; }
+    if (pk <= 0.0f) return;
+    // the sustained part: from where it first reaches 60% of its loudest (power) to where it last holds it
+    uint32_t a = 0, b = m - 1; const float th = pk * 0.36f;
+    while (a < m && lv[a] < th) a++;
+    while (b > a && lv[b] < th) b--;
+    a += 6; if (b > 8) b -= 8;                                                             // 120 ms after the attack, 160 ms before the decay
+    if (b <= a + 15) return;                                                               // need 0.3 s of sustain
+    // 60 ms each way: a truck horn is two or three reeds beating against each other, so the
+    // waveform only really repeats once per beat - 8 ms either way found a 0.49 match (measured)
+    const uint32_t xf = (uint32_t)(sr * 0.050f), W = 2048, span = (uint32_t)(sr * 0.060f);
+    uint32_t le = b * fr, ls0 = a * fr; if (ls0 < xf + span + 8) ls0 = xf + span + 8;
+    if (le + W + 8 >= n || le <= ls0 + xf * 4) return;
+    // slide the loop start a few ms either way to where the waveform lines up with the loop end
+    float best = -2.0f; uint32_t ls = ls0;
+    for (uint32_t c = ls0 - span; c <= ls0 + span; c++) {
+        float dot = 0, na = 0, nb = 0;
+        for (uint32_t i = 0; i < W; i += 2) { float u = d[c + i], v = d[le + i]; dot += u * v; na += u * u; nb += v * v; }
+        float cc = dot / (sqrtf(na * nb) + 1e-6f);
+        if (cc > best) { best = cc; ls = c; }
+    }
+    hornLs = ls; hornLe = le; hornXf = xf;
+    Serial.printf("[horn] loop %.2f s .. %.2f s of %.2f s, join match %.2f\n", ls / sr, le / sr, n / sr, best);
+}
+
 void EngineAudio::playShot(const Layer *clip, float gain, uint8_t slot, bool loop) {
     if (!clip || !clip->ok() || gain <= 0.01f) return;   // same mute gate the
                                                          // Teensy's playAct had
@@ -731,7 +794,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // jake duck multiplied nothing at all.
     float rlf   = clampf((rpm - 2000.0f) / 100.0f, 0, 1);
     float swell = 1.0f + rlf * 0.4f;
-    float duck  = swell * (jakeOn ? 0.68f : 1.0f);
+    float duck  = swell * (jakeOn ? 0.50f : 1.0f);   // was 0.68: the jake is meant to own the truck (Mat: "thundering jakes")
     // `duck` carries the swell and the jake duck - the browser's drE.
     float engG = loopsLevel * sqrtf(engLevel * engLevel + w0 * w0) * LADDER_TRIM * duck;
     for (int i = 0; i < Pack.nEng; i++) {
@@ -794,7 +857,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // raw multiplier here - the same trap as the 4.2 whistle gain. 1.6 puts the
     // sample clearly in front of a 0.68-ducked engine without pushing the bus
     // past the clipper.
-    float jakeLvl = jakeOn ? Engine.jakeAmt() * clampf((rpm - 680.0f) / 250.0f, 0, 1) * 1.6f : 0;
+    float jakeLvl = jakeOn ? Engine.jakeAmt() * clampf((rpm - 680.0f) / 250.0f, 0, 1) * 2.4f : 0;   // was 1.6
     // JAKE PITCH - DELIBERATELY WAY BELOW THE SAMPLE'S NATIVE RATE.
     //
     // jake.wav was recorded at some particular engine speed and the old term
@@ -817,10 +880,14 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // 0.75*0.91 = 0.682 at the downshift point - the old floor would have
     // clamped it and flattened the rpm drift exactly where the jake is
     // loudest and most audible.
-    float jkPitch = clampf(JK_BASE * (1.0f + (rpm / 1600.0f - 1.0f) * 0.45f),
-                           0.60f, 1.18f);
+    // 2026-12-17: Mat set the pitch by ear on the full-length jake loop (ATS C15
+    // brake_c15, 1696 rpm): 103% of recorded pitch when it kicks in at high revs,
+    // falling to 52% at the bottom. That supersedes JK_BASE above. It is close
+    // to plain rpm tracking of the recording (1800/1696 = 1.06, 1000/1696 = 0.59).
+    float jkPitch = clampf(0.52f + (rpm - 1000.0f) * (0.51f / 800.0f), 0.50f, 1.08f);
+    const float jkInc = fmaxf(rpm, 600.0f) * (3.0f / 60.0f) / DC_OUT_RATE;   // six cylinders: 3 releases a rev
     for (int i = 0; i < Pack.nJake; i++) {
-        gJ[i] = ladderW(Pack.jake, Pack.nJake, rpm, i) * jakeLvl;
+        gJ[i] = ladderW(Pack.jake, Pack.nJake, rpm, i) * jakeLvl * volJake;
         iJ[i] = (Pack.jake[i].rate / DC_OUT_RATE) * jkPitch;
     }
 
@@ -889,7 +956,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
         float mk = (bMove > bMoveS) ? 0.14f : 0.45f;
         bMoveS += (bMove - bMoveS) * clampf((float)frames * invSR / mk, 0, 1);
     }
-    float turboSampG = clampf(boost * (0.4f + 0.6f * workLvl), 0, 1) * 1.1f * turboLevel * tLoud
+    float turboSampG = clampf(boost * (0.4f + 0.6f * workLvl), 0, 1) * 1.1f * (turboLevel * TURBO_TRIM) * tLoud
                      * (0.55f + 0.45f * bMoveS);
     // whistle pitch tracks the SHAFT (keeps singing on lift as it coasts), not boost
     float shaftHz = Engine.soundShaftHz();
@@ -989,7 +1056,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // gain, this is a direct multiplier on a resonator near full scale. 2.1 keeps
     // the whistle clearly present (it was 1.05 = inaudible) without putting a
     // 4x amplitude on the bus. The A:B ratio stays the browser's 4.2:2.2.
-    float whineAmp = whn * 2.1f * turboLevel * pop * tLoud;
+    float whineAmp = whn * 2.1f * (turboLevel * TURBO_TRIM) * pop * tLoud;
     // Browser: (0.30*_turbo*(0.3+0.7*_load))*2.7 + _wf*4.0*_pop, with NO ceiling.
     // 1.2/1.6 were 7-8 dB low. _load is the 0.18-smoothed throttle, so workLvl
     // is the right variable here, not the instantaneous loadT.
@@ -1010,7 +1077,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
 
     float whooshAmp = fminf((0.30f * turboN * (0.3f + 0.7f * workLvl)) * 2.7f * (2.4f - 1.4f * tTone)   // bigger turbo, more air
                             + wf * 1.2f * pop, 1.6f)
-                    * turboLevel * whooshLevel * tLoud;
+                    * (turboLevel * TURBO_TRIM) * whooshLevel * tLoud;
 
     // Knock resonator Q must match the sim's bandpass (Q=4). At r=0.95 the
     // bandwidth is ~700Hz - broad enough that the noise driving it comes through
@@ -1055,6 +1122,10 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // tell bus power from battery power on this board (no VBUS sense wired to a
     // GPIO), and gating on 'engine off' is both detectable and the behaviour you
     // actually want - a parked truck with the key off does not buzz either.
+    // NEVER with the engine off. I added an engine-off buzzer on 2026-12-16 from
+    // a misreading; Mat: "why do i hear the low air alarm when the engine is not
+    // running, i said no, the truck is off". Engine off: silence, and the tank
+    // simply runs down (see EngineSim).
     bool lowAir = ((Engine.warnBits() & 0x01) != 0) && run;
 
     // KEEP SILENT RUNGS MOVING - once per block, not per sample.
@@ -1095,6 +1166,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // summed onto the action bus below - so the limiter and the engine chops
     // never touch it. Level is set at bake time (RMS-matched to the C15).
     static float dangerBuf[DC_AUDIO_FRAMES];
+    static float mixL[DC_AUDIO_FRAMES], mixR[DC_AUDIO_FRAMES];   // finished mix, before the output stage
     if (dangerStopReq) { dangerStopReq = false; dangerReq = false; dangerOn = false; }
     if (dangerReq && !dangerLen()) dangerReq = false;          // no clip in this build or on the card
     if (dangerReq) { dangerReq = false; dangerOn = true; dangerPos = 0; dangerPred = 0; dangerIdx = 0;
@@ -1104,14 +1176,24 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
         const float inc = dangerRate() / DC_OUT_RATE;
         const size_t nf = frames < DC_AUDIO_FRAMES ? frames : DC_AUDIO_FRAMES;
         for (size_t i = 0; i < nf; i++) {
-            dangerBuf[i] = (dangerA + (dangerB - dangerA) * dangerPh) * DANGER_GAIN;
+            dangerBuf[i] = (dangerA + (dangerB - dangerA) * dangerPh) * DANGER_GAIN * volLowBatt;
             dangerPh += inc;
             while (dangerPh >= 1.0f) { dangerPh -= 1.0f; dangerA = dangerB; dangerB = dangerNext() * (1.0f / 32768.0f); }
         }
         if (dangerPos >= dangerLen()) dangerOn = false;   // played once
     }
     static float pulseG[DC_AUDIO_FRAMES], pulseB[DC_AUDIO_FRAMES];
-    const float lopeA = Engine.pulseLopeAmt() * Engine.fuelOnK();
+    // THE LOPE SMOOTHS OUT UNDER LOAD (Mat 2026-12-19: "when its loping i dont
+    // like how wavy it is under a load"). It had no throttle term at all here,
+    // so the swell and the recorded lope swells kept rolling at full depth
+    // while the engine was pulling. Full lope up to 20% throttle, gone by 55%,
+    // eased over ~0.25 s so it never steps.
+    static float lopeLoadK = 1.0f;
+    {
+        const float want = clampf((0.55f - Engine.throttleIn()) / 0.35f, 0.0f, 1.0f);
+        lopeLoadK += (want - lopeLoadK) * fminf(1.0f, blockDt / 0.25f);
+    }
+    const float lopeA = Engine.pulseLopeAmt() * Engine.fuelOnK() * lopeLoadK;
     // LIMITER POPS ARE A BIG-PLUNGER THING (Mat: "the limiter should only pop
     // with the big plungers, all others should rest"). Every other injector
     // just rests on the governor: no pops, no chop.
@@ -1123,6 +1205,30 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     if (mi < 0) for (int i = 0; i < Pack.nCoast; i++) if (Pack.coast[i].pulsePer > 1 && gC[i] > mg) { mg = gC[i]; mi = i; mCoast = true; }
     const bool pulseBlk = mi >= 0 && (lopeA > 0.01f || limA > 0.01f);
     float eMul = 1.0f, xMul = 1.0f;
+    // ---- THE SWELL (see LopeParams): one value per block, ramped across it ----
+    float sw0 = swS, sw1 = swS;
+    if (lopeA > 0.01f && Lope.sw > 1.01f) {
+        swPh += blockDt / fmaxf(swPer, 0.05f);
+        if (swPh >= 1.0f) {                       // a new swell: its own length and depth
+            swPh -= 1.0f; if (swPh >= 1.0f) swPh = 0.0f;
+            if (!pulseRng) pulseRng = esp_random() | 1u;
+            float rr = fmaxf(rpm, 600.0f);
+            swPer = Lope.swMs * 0.001f * sqrtf(700.0f / rr) * (1.0f + Lope.swJit * (2.0f * pulseRnd() - 1.0f));
+            swD   = fmaxf(1.0f, Lope.sw + Lope.swVar * (2.0f * pulseRnd() - 1.0f));
+        }
+        const float r = Lope.swRise, p = swPh;
+        sw1 = (p < r) ? 0.5f - 0.5f * cosf(3.14159f * p / r) : 0.5f + 0.5f * cosf(3.14159f * (p - r) / (1.0f - r));
+        sw1 *= lopeA;
+    } else sw1 = swS * 0.9f;                      // let go smoothly
+    swS = sw1;
+    // gain swings lo..hi around 1 so the average level stays put: hi/lo = depth
+    const float swLo = 2.0f / (1.0f + swD), swSpan = (2.0f * swD / (1.0f + swD)) - swLo;
+    if (sw1 > 0.001f) {                           // the firing slows on the swell (governor hunt)
+        float sm = 1.0f - Lope.swPit * sw1;
+        for (int i = 0; i < Pack.nEng; i++)   iE[i] *= sm;
+        for (int i = 0; i < Pack.nCoast; i++) iC[i] *= sm;
+        pIdleInc *= sm;
+    }
     pulseKick *= expf(-blockDt * 1000.0f / fmaxf(Lope.kickMs, 20.0f));
     if (pulseKick > 0.5f) {
         float km = 1.0f + pulseKick / fmaxf(rpm, 300.0f);
@@ -1143,6 +1249,10 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
         const size_t nf = frames < DC_AUDIO_FRAMES ? frames : DC_AUDIO_FRAMES;
         const float bUp = 1.0f - expf(-1000.0f / (8.0f * DC_OUT_RATE));                      // ~8 ms swell
         const float bDn = 1.0f - expf(-1000.0f / (fmaxf(Lope.bodyMs, 10.0f) * DC_OUT_RATE)); // settle
+        // the swell ramps sw0 -> sw1 across the block; gain = lo + span*shape, blended by lopeA
+        const float sgA = 1.0f + (swLo - 1.0f) * lopeA, sgK = swSpan;   // shape already carries lopeA
+        float swv = sw0; const float swInc = (sw1 - sw0) / (float)(nf ? nf : 1);
+        const float sbK = Lope.swBass;
         for (size_t i = 0; i < nf; i++) {
             float q = (pos - M.pulseOff) * invPer;
             int k = (int)(q + 1024.5f) - 1024; float d = q - (float)k;   // floor without floorf
@@ -1152,8 +1262,10 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
             float u = d * invHw, w = 0.0f;
             if (u > -1.0f && u < 1.0f) { w = 1.0f - u * u; w *= w; }
             pulseBody += (pulseBodyTgt - pulseBody) * (pulseBodyTgt > pulseBody ? bUp : bDn);
-            pulseG[i] = (1.0f + (pulseCurG - 1.0f) * w) * pulseBody;
-            pulseB[i] = pulseCurB * w;
+            const float sg = sgA + sgK * swv;
+            pulseG[i] = (1.0f + (pulseCurG - 1.0f) * w) * pulseBody * sg;
+            pulseB[i] = pulseCurB * w + sbK * swv;
+            swv += swInc;
             pos += inc; if (pos >= len) pos -= len;
         }
         eMul = 1.0f + (Lope.eng - 1.0f) * lopeA;
@@ -1168,6 +1280,68 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
             if (gC[i] <= 0.01f) advance(pCoast[i], Pack.coast[i].len, iC[i] * blk);
     }
 
+    // ---- THE REAL LOPE: Mat's clip, one swell at a time in a random order ----
+    // WHICH CLIP (2026-12-20, Mat: "every one is guna have a different truck ...
+    // make it so we can add a lope track"): the pack's own lopeidle.wav, cut
+    // into swells by SoundPack at load, comes first - the same rule as the other
+    // baked clips, the card's copy wins. Otherwise the clip baked into this
+    // build (LopeGrains.h, Mat's truck only). Neither = the pulse lope alone.
+    const int16_t *gPcm = nullptr; const uint32_t *gCut = nullptr;
+    int gN = 0; uint32_t gLen = 0; float gRate = 44100.0f, gRpm = 850.0f;
+    if (Pack.nLopeCut >= 4 && Pack.lopeIdle.ok()) {
+        gPcm = Pack.lopeIdle.data; gCut = Pack.lopeCut; gN = Pack.nLopeCut - 1;
+        gLen = Pack.lopeIdle.len;  gRate = Pack.lopeIdle.rate;
+        // no rpm in the manifest: the recording plays at its own speed at a warm idle
+        gRpm = Pack.lopeIdle.rpm > 100.0f ? Pack.lopeIdle.rpm : 680.0f;
+    }
+#if HAVE_GRAINS
+    else { gPcm = GRAIN_PCM; gCut = GRAIN_CUT; gN = GRAIN_N; gLen = GRAIN_LEN; gRate = GRAIN_RATE; gRpm = GRAIN_RPM; }
+#endif
+    {   static const int16_t *grSrc = nullptr;                  // a different clip (pack reload): start clean
+        if (grSrc != gPcm) { grSrc = gPcm; grIdx = -1; grPrevIdx = -1; grFade = 0; grK = 0; } }
+    static float grainBuf[DC_AUDIO_FRAMES];
+    float grK0 = grK;
+    {
+        float tgt = 0.0f;
+        if (gPcm && rpm > 400.0f) tgt = clampf((Lope.grainHi - rpm) / 250.0f, 0.0f, 1.0f) * lopeA * Lope.grain;
+        grK += (tgt - grK) * fminf(1.0f, blockDt / 0.08f);
+        if (grK < 0.002f && tgt <= 0.0f) grK = 0.0f;
+    }
+    const bool grainBlk = gPcm && (grK > 0.0f || grK0 > 0.0f);
+    if (grainBlk) {
+        if (!pulseRng) pulseRng = esp_random() | 1u;
+        const size_t nf = frames < DC_AUDIO_FRAMES ? frames : DC_AUDIO_FRAMES;
+        const float base = gRate / DC_OUT_RATE * (fmaxf(rpm, 500.0f) / gRpm);
+        const float FADE = 0.012f * gRate;                 // 12 ms across the trough, in clip samples
+        const float lim = (float)(gLen - 2);
+        if (grIdx < 0) { grIdx = (int)(pulseRnd() * gN) % gN; grPos = (float)gCut[grIdx]; grEnd = (float)gCut[grIdx + 1]; grFade = 0; }
+        for (size_t i = 0; i < nf; i++) {
+            const float rate = base * grJ;
+            if (grPos >= grEnd) {                                // next swell: any but this one or the last
+                grOld = grPos; grOldG = grG; grFade = 1.0f;
+                int k = (int)(pulseRnd() * gN) % gN;
+                if (k == grIdx || k == grPrevIdx) k = (k + 1 + (int)(pulseRnd() * (gN - 2))) % gN;
+                if (k == grIdx) k = (k + 1) % gN;
+                grPrevIdx = grIdx; grIdx = k;
+                grPos = (float)gCut[k]; grEnd = (float)gCut[k + 1];
+                grG = 0.92f + 0.16f * pulseRnd();
+                grJ = 1.0f + Lope.grainJit * (2.0f * pulseRnd() - 1.0f);
+            }
+            float p = grPos < lim ? grPos : lim; int ip = (int)p; float fr = p - (float)ip;
+            float v = ((float)gPcm[ip] + (float)(gPcm[ip + 1] - gPcm[ip]) * fr) * grG;
+            grPos += rate;
+            if (grFade > 0.0f) {                                 // the old swell carries on past its cut, fading
+                float q = grOld < lim ? grOld : lim; int iq = (int)q; float fq = q - (float)iq;
+                float o = ((float)gPcm[iq] + (float)(gPcm[iq + 1] - gPcm[iq]) * fq) * grOldG;
+                v = v * (1.0f - grFade) + o * grFade;
+                grOld += rate; grFade -= rate / FADE; if (grFade < 0.0f) grFade = 0.0f;
+            }
+            grainBuf[i] = v * (1.0f / 32768.0f);
+        }
+    } else grIdx = -1;                                           // starts on a fresh swell next time
+    const float grStep = (grK - grK0) / (float)(frames ? frames : 1);
+    float grKv = grK0;
+
     pc1 = ESP.getCycleCount();
     // ---- LADDER READS + PULSE LOPE, in their OWN loop into block buffers ----
     // Split out of the main per-sample loop (2026-10-30): that loop is huge,
@@ -1177,6 +1351,8 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     for (int i = 0; i < Pack.nEng; i++)   if (Pack.eng[i].dataR)   packMono = false;
     for (int i = 0; i < Pack.nCoast; i++) if (Pack.coast[i].dataR) packMono = false;
     static float busEL[DC_AUDIO_FRAMES], busER[DC_AUDIO_FRAMES], busXL[DC_AUDIO_FRAMES], busXR[DC_AUDIO_FRAMES];
+    const float idleMul = 1.0f + (volIdle - 1.0f) * clampf((1200.0f - rpm) / 300.0f, 0.0f, 1.0f);
+    const float busE = volEngine * idleMul, busX = volExhaust * idleMul;
     for (size_t n = 0; n < frames && n < DC_AUDIO_FRAMES; n++) {
         float eL = 0, eR = 0;      // engine bus
         float xL = 0, xR = 0;      // exhaust bus
@@ -1238,7 +1414,16 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
             // lot of peak) - as a polynomial: four float DIVIDES a sample took the
             // render past real time and the watchdog rebooted it (measured)
         }
-        busEL[n] = eL; busER[n] = eR; busXL[n] = xL; busXR[n] = xR;
+        if (grainBlk) {                       // the real lope takes the idle: engine + exhaust duck under it
+            // * loopsLevel (2026-12-20, Mat: "the shut down will play a tad bit
+            // before the engine shuts off"): the ladders mute in 0.22 s on key-off
+            // but this clip did not follow them - it owns the idle, so the whole
+            // idle carried on under stop.wav until rpm fell through 400 (~0.4 s).
+            float gv = grainBuf[n] * grKv * volLope * loopsLevel, dk = 1.0f - grKv;
+            eL = eL * dk + gv; eR = eR * dk + gv; xL *= dk; xR *= dk;
+            grKv += grStep;
+        }
+        busEL[n] = eL * busE; busER[n] = eR * busE; busXL[n] = xL * busX; busXR[n] = xR * busX;
     }
 
     pc2 = ESP.getCycleCount();
@@ -1368,12 +1553,20 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
                 oL += rw * 0.95f; oR += rw;
             }
         }
+        // THUNDER (Mat 2026-12-16: "we need thundering jakes, i hate these jakes").
+        // A real jake is not a steady tone: every cylinder dumps its compression
+        // as its own crack, three a revolution on a six. The looped sample had
+        // that averaged flat. This puts the pulse train back - a fast attack and
+        // a decaying tail on each release, peaks 2x the body - so it barks.
+        float jkEnv = 1.0f;
+        // pulse envelope removed 2026-12-17: Mat picked the raw recording, played as recorded
+        (void)jkInc;
         if (jakeLvl > 0.001f) for (int i = 0; i < Pack.nJake; i++) if (gJ[i] > 0.02f) {
             float l = 0, r = 0;
             READ_LR(Pack.jake[i], pJake[i], l, r);
             // jake is wired to exBus in the browser, so it gets the shelf and
             // the limiter gate like the exhaust it comes out of.
-            xL += l * gJ[i]; xR += r * gJ[i];
+            xL += l * gJ[i] * jkEnv; xR += r * gJ[i] * jkEnv;
             advance(pJake[i], Pack.jake[i].len, iJ[i]);
         }
 
@@ -1503,6 +1696,19 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
         // bleeds down - it does not stop dead partway through, and it cannot
         // run out while you are still holding the button.
         {
+            // THE SAMPLED HORN PLAYS ONCE PER PRESS (Mat 2026-12-16, after hearing
+            // the loop: "you know what just play the horn once"). Press = the
+            // whole recording, start to finish, however long the button is
+            // held, and it never loops.
+            // (The seamless-loop code below stays for reference: hornOnce off.)
+            if (hornOnce && Pack.horn.ok()) {
+                // ...and letting go early BLIPS it: it bleeds away over ~0.6 s instead
+                // of running the whole recording out (Mat: "tapping it should blip
+                // the horn with a decent fade ... its a big train horn").
+                if (!hornPlaying) hornGate = 0.0f;
+                else if (hornOn) hornGate = 1.0f;
+                else { hornGate -= HORN_FADE_STEP; if (hornGate <= 0.0f) { hornGate = 0.0f; hornPlaying = false; } }
+            } else
             if (hornOn) {
                 hornGate = 1.0f;                  // instant attack, held at full
             } else if (hornGate > 0.0f) {
@@ -1512,10 +1718,29 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
             if (Pack.horn.ok() && hornGate > 0.0f) {
                 float l = readBuf(Pack.horn.data, Pack.horn.len, hornPos);
                 float r = Pack.horn.dataR ? readBuf(Pack.horn.dataR, Pack.horn.len, hornPos) : l;
+                if (!hornOnce && hornLe > hornLs && hornPos.i + hornXf >= hornLe && hornPos.i < hornLe) {
+                    // inside the last hornXf frames of the loop: fade across to
+                    // the same point one loop earlier, which is where it jumps to
+                    Pos q = hornPos; q.i -= (hornLe - hornLs);
+                    float w = 1.0f - ((float)(hornLe - hornPos.i) - hornPos.f) / (float)hornXf;
+                    w = w < 0.0f ? 0.0f : (w > 1.0f ? 1.0f : w);
+                    float l2 = readBuf(Pack.horn.data, Pack.horn.len, q);
+                    float r2 = Pack.horn.dataR ? readBuf(Pack.horn.dataR, Pack.horn.len, q) : l2;
+                    l += (l2 - l) * w; r += (r2 - r) * w;
+                }
                 float g = 0.9f * hornLevel * hornGate;
                 aL += l * g; aR += r * g;
-                // advance and WRAP: loops for as long as it is sounding,
-                // release fade included.
+                if (hornOnce) {
+                    hornPos.f += Pack.horn.rate * invSR;
+                    while (hornPos.f >= 1.0f) { hornPos.f -= 1.0f; hornPos.i++; }
+                    if (hornPos.i + 4 >= Pack.horn.len) { hornPlaying = false; hornGate = 0.0f; }   // reached the end: done
+                } else
+                if (hornLe > hornLs) {
+                    hornPos.f += Pack.horn.rate * invSR;
+                    while (hornPos.f >= 1.0f) { hornPos.f -= 1.0f; hornPos.i++; }
+                    if (hornPos.i >= hornLe) hornPos.i -= (hornLe - hornLs);
+                } else
+                // no steady stretch found: wrap the whole file as before
                 advance(hornPos, Pack.horn.len, Pack.horn.rate * invSR);
             }
         }
@@ -1608,7 +1833,7 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
             laGate += (want - laGate) * 0.02f;
         } else laGate += (0.0f - laGate) * 0.02f;
         if (laGate > 0.002f) {
-            float sq = (laPh < 0.5f ? 1.0f : -1.0f) * lowAirLevel * laGate;
+            float sq = (laPh < 0.5f ? 1.0f : -1.0f) * lowAirLevel * volLowAir * laGate;
             aL += sq; aR += sq;
         }
 
@@ -1767,21 +1992,129 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
         // riding the peak, this stage is a backstop rather than the main gain
         // control it used to be.
         float dL = oL * dm, dR = oR * dm;
-        float mL = dL / (1.0f + fabsf(dL)) * 0.92f + aOutL * 0.45f;
-        float mR = dR / (1.0f + fabsf(dR)) * 0.92f + aOutR * 0.45f;
+        // OUTPUT BOOST (2026-12-16, Mat: "i really need this to be loud").
+        // The arithmetic of the two lines below was never added up: the
+        // headroom guard holds |dL| at 0.95, and x/(1+|x|) of 0.95 is 0.487 -
+        // not the 0.74 the tanh it replaced gave. Times 0.92, then the final
+        // soft stage, and the ENGINE NEVER LEFT ~40% OF FULL SCALE: 8 dB of
+        // the amp unused, more than the GAIN_SLOT resistors bought. outBoost
+        // is plain gain on the finished mix (engine + action together, so the
+        // balance is untouched); the guard further down keeps it off the clamp.
+        // 2026-12-16, on the truck: "shut down super loud and clear ... idle and
+        // revving extremely muddy". The one-shots ride the action bus; the
+        // ENGINE alone went through x/(1+|x|) here, sitting at 0.95 where that
+        // curve has already halved the signal. It is a waveshaper at every
+        // level, not just on peaks - constant intermodulation across the whole
+        // engine (the mud), and half the level gone as well. hdG above already
+        // holds |dL| to 0.95, so the engine now goes through STRAIGHT; the
+        // output stage's guard is the only limiter left on it.
+        float mL = dL * 0.92f + aOutL * 0.45f;
+        float mR = dR * 0.92f + aOutR * 0.45f;
         // SHAKE HANDS WITH DANGER goes in LAST, past the action bus's 0.45 ceiling
         // (Mat: "it has to be loud"). The engine is dead when it plays, so it
-        // gets the whole speaker; the soft limiter below still rounds its peaks.
+        // gets the whole speaker; the output stage below still rounds its peaks.
         if (dangerBlk) { mL += dangerBuf[n]; mR += dangerBuf[n]; }
-        mL = mL / (1.0f + fabsf(mL) * 0.25f);
-        mR = mR / (1.0f + fabsf(mR) * 0.25f);
-        { float a = fabsf(mL); if (a >= 0.999f) _clipHits++; _clipTotal++; }
-        if (mL >  1.0f) mL =  1.0f; else if (mL < -1.0f) mL = -1.0f;
-        if (mR >  1.0f) mR =  1.0f; else if (mR < -1.0f) mR = -1.0f;
-        int vL = (int)(mL * masterVol * 32767.0f);
-        int vR = (int)(mR * masterVol * 32767.0f);
-        out[2 * n + 0] = (int16_t)(vL > 32767 ? 32767 : vL < -32768 ? -32768 : vL);
-        out[2 * n + 1] = (int16_t)(vR > 32767 ? 32767 : vR < -32768 ? -32768 : vR);
+        mixL[n] = mL; mixR[n] = mR;
+    }
+    // ---- OUTPUT STAGE, in its OWN tight loop (same reason as the ladder loop:
+    // the big loop above spills registers for every bit of state added to it).
+    //   speaker high-pass -> boost -> soft stage -> final guard -> clamp
+    //
+    // SPEAKER HIGH-PASS (2026-12-16, Mat: "we need to figure this out"). The
+    // amp's 5 V rail is the hard ceiling, so the only loudness left is in how
+    // the swing is SPENT. A 40-50 mm truck speaker makes almost nothing below
+    // its resonance, but the lope's chest (bass 4, the 150 Hz pulse low-pass)
+    // and the idle put their biggest swings exactly there: rail used, limiter
+    // pulled down, no sound out. Two one-poles (12 dB/oct) below spkHp take
+    // that off BEFORE the boost, so the limiter works on what the speaker can
+    // actually play. 0 = off.
+    {
+        // MEASURED 2026-12-16 (bench key B, idle on the lope): 66% of the engine's
+        // energy sits below 130 Hz, and the two one-poles first tried here still
+        // let 17% through. A 2 inch speaker plays none of it - it just bottoms
+        // out (the click) and eats the rail. So: a real 4th-order Butterworth
+        // (two biquads, 24 dB/oct). Coefficients once a block.
+        float hb0[2] = {1, 1}, hb1[2] = {0, 0}, ha1[2] = {0, 0}, ha2[2] = {0, 0};
+        const bool hpOn = spkHp > 1.0f;
+        if (hpOn) {
+            const float w = 6.2832f * fminf(spkHp, 2000.0f) / DC_OUT_RATE, cs = cosf(w), sn = sinf(w);
+            static const float Q[2] = {0.5412f, 1.3066f};
+            for (int i = 0; i < 2; i++) {
+                const float al = sn / (2.0f * Q[i]), ia0 = 1.0f / (1.0f + al);
+                hb0[i] = (1.0f + cs) * 0.5f * ia0; hb1[i] = -(1.0f + cs) * ia0;
+                ha1[i] = -2.0f * cs * ia0;         ha2[i] = (1.0f - al) * ia0;
+            }
+        }
+        float z[8]; for (int i = 0; i < 8; i++) z[i] = hpZ[i];
+        const float drv = fminf(fmaxf(outDrive, 0.0f), 8.0f);
+        const float pnK = 1.0f - expf(-6.2832f * 500.0f / DC_OUT_RATE), pnA = fminf(fmaxf(spkPunch, 0.0f), 4.0f);
+        float pl = pnL, pr = pnR;
+        const float ceil = (ampOld > 0.5f) ? 0.97f : 0.48f;   // see ampOld: the amp's own rail
+        // MASTER VOLUME TURNS THE SQUASH DOWN TOO (Mat 2026-12-16: "it is a little
+        // distorted but im hoping when i turn it down it will be clean again").
+        // It used to scale the finished signal, so the drive stage squashed just
+        // as hard at any volume - quieter, but exactly as dirty. Now the volume
+        // goes in BEFORE the boost/drive (less squash as it comes down) and its
+        // square root after (so it still gets properly quieter). 1.0 = unchanged.
+        const float vol = fminf(fmaxf(masterVol, 0.0f), 1.0f);
+        const float boost = outBoost * vol, mv = sqrtf(vol) * 32767.0f;
+        float g = outG, pkMax = outFinalPeak, sq = 0.0f;
+        uint32_t hits = 0;
+        for (size_t n = 0; n < frames; n++) {
+            float mL = mixL[n], mR = mixR[n];
+            if (hpOn) {                       // transposed direct form II, b2 == b0
+                float y;
+                y = hb0[0] * mL + z[0]; z[0] = hb1[0] * mL - ha1[0] * y + z[1]; z[1] = hb0[0] * mL - ha2[0] * y; mL = y;
+                y = hb0[1] * mL + z[2]; z[2] = hb1[1] * mL - ha1[1] * y + z[3]; z[3] = hb0[1] * mL - ha2[1] * y; mL = y;
+                y = hb0[0] * mR + z[4]; z[4] = hb1[0] * mR - ha1[0] * y + z[5]; z[5] = hb0[0] * mR - ha2[0] * y; mR = y;
+                y = hb0[1] * mR + z[6]; z[6] = hb1[1] * mR - ha1[1] * y + z[7]; z[7] = hb0[1] * mR - ha2[1] * y; mR = y;
+            }
+            pl += (mL - pl) * pnK; mL += (mL - pl) * pnA;      // high shelf: + pnA x (signal above 500 Hz)
+            pr += (mR - pr) * pnK; mR += (mR - pr) * pnA;
+            mL *= boost; mR *= boost;
+            mL = mL / (1.0f + fabsf(mL) * 0.25f);
+            mR = mR / (1.0f + fabsf(mR) * 0.25f);
+            if (drv > 0.0f) {                 // saturate toward the ceiling itself (see outDrive)
+                mL *= drv; mR *= drv;
+                mL = ceil * mL / (ceil + fabsf(mL));
+                mR = ceil * mR / (ceil + fabsf(mR));
+            }
+            // FINAL GUARD: one shared gain riding the real output peak. Fast
+            // down, slow back up so it cannot pump. This is what lets outBoost
+            // be turned up without the amp's rail (a class-D turns a clamped
+            // top into crackle).
+            float pk = fmaxf(fabsf(mL), fabsf(mR));
+            float want = (pk > ceil) ? (ceil / pk) : 1.0f;
+            // Attack is INSTANT. Measured: with the 0.25 ramp the output peaked
+            // at 0.60 against a 0.48 ceiling - every one of those overshoots is
+            // the amp chip clipping on a 15 dB board.
+            if (want < g) g = want; else g += (want - g) * 0.0003f;   // release ~75 ms: at 28 ms it followed each firing pulse and ground the bass
+            mL *= g; mR *= g;
+            pk *= g; if (pk > pkMax) pkMax = pk;
+            sq += mL * mL;
+            if (pk >= 0.999f) hits++;
+            if (mL >  1.0f) mL =  1.0f; else if (mL < -1.0f) mL = -1.0f;
+            if (mR >  1.0f) mR =  1.0f; else if (mR < -1.0f) mR = -1.0f;
+            out[2 * n + 0] = (int16_t)(mL * mv);
+            out[2 * n + 1] = (int16_t)(mR * mv);
+        }
+        for (int i = 0; i < 8; i++) hpZ[i] = isfinite(z[i]) ? z[i] : 0.0f;
+        if (!isfinite(g)) g = 1.0f;
+        pnL = isfinite(pl) ? pl : 0.0f; pnR = isfinite(pr) ? pr : 0.0f;
+        outG = g; outFinalPeak = pkMax;
+        if (capOn && capBuf) {
+            uint32_t c = capN;
+            for (size_t n = 0; n < frames && c < CAP_LEN; n++, c++) {
+                float a = busEL[n] * 8192.0f, b = mixL[n] * 8192.0f;
+                capBuf[c]               = (int16_t)(a > 32767.0f ? 32767.0f : a < -32768.0f ? -32768.0f : a);
+                capBuf[CAP_LEN + c]     = (int16_t)(b > 32767.0f ? 32767.0f : b < -32768.0f ? -32768.0f : b);
+                capBuf[2 * CAP_LEN + c] = out[2 * n];
+            }
+            capN = c;
+            if (c >= CAP_LEN) { capOn = false; capReady = true; }
+        }
+        outSq += sq; outSqN += (uint32_t)frames;
+        _clipHits += hits; _clipTotal += (uint32_t)frames;
     }
     if (_clipTotal) {
         float f = (float)_clipHits / (float)_clipTotal;

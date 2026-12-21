@@ -35,6 +35,7 @@ void SoundPack::release() {
     fl(shStart); fl(shStop); fl(shStarter); fl(shCrank); fl(shFireup); fl(shBov); fl(shAirDry); fl(shPbOn); fl(shPbOff); fl(hydPump); fl(hydFlow); fl(shDanger);
     for (int i = 0; i < 3; i++) fl(shTick[i]);
     nTick = 0;
+    nLopeCut = 0; fl(lopeIdle);            // count first: the audio task checks it before the pointer
     nEng = nCoast = nPull = nJake = 0;
     for (int i = 0; i < _nAlloc; i++) heap_caps_free(_allocs[i]);
     _nAlloc = 0;
@@ -118,6 +119,72 @@ static void sealCrankLoop(Layer &L) {
             d[i] = (int16_t)constrain(lrintf(d[i] * g), -32767L, 32767L); }
     }
     free(e);
+}
+
+// THE LOPE TRACK: cut a real lope-idle recording into its swells. This is
+// tools/make_lope_grains.py (the PC bake behind Mat's LopeGrains.h) done on the
+// board, so any pack can bring its own:
+//   1. loudness curve - mean |x| per millisecond, smoothed at 7 Hz both ways
+//   2. a cut wherever that curve is the lowest point for 150 ms either side
+//      (the quiet trough between two swells)
+//   3. each cut snapped to the nearest rising zero crossing within 6 ms, so a
+//      swell always starts from silence going up
+// Returns the number of cut points (swells = that minus one). Left channel only.
+static int cutLopeSwells(const Layer &L, uint32_t *cut, int maxCut) {
+    if (!L.ok() || L.rate < 8000) return 0;
+    const uint32_t ms = (uint32_t)(L.rate / 1000.0f);
+    uint32_t nMs = L.len / ms; if (nMs > 30000) nMs = 30000;          // the first 30 s is plenty
+    const uint32_t W = 150;
+    if (nMs < 4 * W) return 0;
+    float *s = (float *)heap_caps_malloc(nMs * sizeof(float), MALLOC_CAP_SPIRAM);
+    if (!s) return 0;
+    const int16_t *d = L.data;
+    for (uint32_t m = 0; m < nMs; m++) {
+        uint32_t a = 0; const int16_t *q = d + m * ms;
+        for (uint32_t i = 0; i < ms; i++) a += (uint32_t)abs((int)q[i]);
+        s[m] = (float)a / (float)ms;
+    }
+    const float k = 1.0f - expf(-2.0f * 3.14159265f * 7.0f / 1000.0f);
+    float e = s[0];
+    for (uint32_t m = 0; m < nMs; m++)  { e += (s[m] - e) * k; s[m] = e; }
+    e = s[nMs - 1];
+    for (uint32_t m = nMs; m-- > 0; )   { e += (s[m] - e) * k; s[m] = e; }
+    int n = 0;
+    for (uint32_t i = W; i + W < nMs && n < maxCut; i++) {
+        bool low = true;
+        for (uint32_t j = i - W; j <= i + W; j++) if (s[j] < s[i]) { low = false; break; }
+        if (!low) continue;
+        const uint32_t c = i * ms, lo = c - 6 * ms, hi = c + 6 * ms;   // i >= 150, so lo >= 1
+        uint32_t best = c, bd = 0xFFFFFFFFu;
+        for (uint32_t z = lo; z < hi && z < L.len; z++)
+            if (d[z - 1] < 0 && d[z] >= 0) { uint32_t dist = z > c ? z - c : c - z; if (dist < bd) { bd = dist; best = z; } }
+        if (n && best < cut[n - 1] + W * ms) continue;                 // a flat stretch gives a run of equal lows
+        cut[n++] = best;
+    }
+    heap_caps_free(s);
+    return n;
+}
+
+// ...and level it IN PLACE (the buffer is ours): RMS of the swells matched to
+// the idle rungs it takes over from - engine + exhaust together, because both
+// duck under it - never by peak. Then the bake's soft limit from 0.6 up to -1 dB.
+static void levelLopeClip(Layer &L, uint32_t from, uint32_t to, const Layer *e, const Layer *x) {
+    auto ms2 = [](const int16_t *d, uint32_t a, uint32_t b) {
+        double acc = 0; for (uint32_t i = a; i < b; i++) { float v = d[i] * (1.0f / 32768.0f); acc += v * v; }
+        return (b > a) ? (float)(acc / (b - a)) : 0.0f; };
+    float ref = 0;
+    if (e && e->ok()) ref += ms2(e->data, 0, e->len);
+    if (x && x->ok()) ref += ms2(x->data, 0, x->len);
+    const float clip = ms2(L.data, from, to);
+    if (ref <= 0 || clip <= 1e-9f) return;
+    const float g = fminf(8.0f, fmaxf(0.125f, sqrtf(ref / clip)));
+    const float K = 0.6f, LIM = 0.891f;
+    for (uint32_t i = 0; i < L.len; i++) {
+        float v = L.data[i] * (1.0f / 32768.0f) * g, a = fabsf(v);
+        if (a > K) v = copysignf(K + (LIM - K) * tanhf((a - K) / (LIM - K)), v);
+        L.data[i] = (int16_t)lrintf(v * 32767.0f);
+    }
+    Serial.printf("[pack]   lope track level x%.2f\n", g);
 }
 
 // WHERE THE FIRING PULSES ARE. A baked loop is a whole number of firing
@@ -329,6 +396,11 @@ bool SoundPack::loadManifest(const char *dir) {
         }
         if (!strcmp(role, "rate")) continue;
 
+        // optional lope track, with or without the rpm it idles at
+        if (!strcmp(role, "lopeidle")) {
+            if (got >= 3) loadWav(dir, b, lopeIdle, atof(a)); else loadWav(dir, a, lopeIdle, 0);
+            continue;
+        }
         // roles with an rpm then a file
         if (got >= 3) {
             float rpm = atof(a);
@@ -456,6 +528,8 @@ bool SoundPack::loadFromSD(const char *packName) {
     loadWav(dir, "hydpump.wav",   hydPump,  0);   // optional: WORK-mode pump loop
     loadWav(dir, "hydflow.wav",   hydFlow,  0);   // optional: relief / flow loop
     loadWav(dir, "danger.wav",    shDanger, 0);   // optional: battery cut-off clip
+    if (!lopeIdle.ok() && SD_MMC.exists((String(dir) + "/lopeidle.wav").c_str()))
+        loadWav(dir, "lopeidle.wav", lopeIdle, 0);   // optional: real lope-idle recording
     { const char *tk[3] = { "tick1.wav", "tick2.wav", "tick3.wav" };
       for (int i = 0; i < 3; i++) if (loadWav(dir, tk[i], shTick[nTick], 0)) nTick++; }
 
@@ -481,6 +555,21 @@ bool SoundPack::loadFromSD(const char *packName) {
 
     _loaded = (nCoast >= 1);
     if (!_loaded) { Serial.println("[pack] no usable ladder"); release(); return false; }
+
+    // the lope track: after the sort, because it is levelled against the idle rungs
+    if (lopeIdle.ok()) {
+        int n = cutLopeSwells(lopeIdle, lopeCut, LOPE_MAX_CUT);
+        if (n >= 4) {
+            levelLopeClip(lopeIdle, lopeCut[0], lopeCut[n - 1], nEng ? &eng[0] : nullptr, &coast[0]);
+            Serial.printf("[pack]   lope track: %d swells in %.1f s", n - 1, (lopeCut[n - 1] - lopeCut[0]) / lopeIdle.rate);
+            if (lopeIdle.rpm > 100) Serial.printf(", recorded at %.0f rpm\n", lopeIdle.rpm);
+            else                    Serial.println(", no rpm given (plays at recorded speed at idle)");
+            nLopeCut = n;
+        } else {
+            Serial.printf("[pack]   lopeidle.wav: only %d usable swell%s - need at least 3 (a few seconds of loping idle). Not used.\n",
+                          n > 0 ? n - 1 : 0, n == 2 ? "" : "s");
+        }
+    }
 
     Serial.printf("[pack] \"%s\"\n", _name);
     if (nEng) {

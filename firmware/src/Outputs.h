@@ -27,6 +27,10 @@ private:
     void writeMicros(float us);
     float _cur = 1500.0f;
     bool  _ready = false;
+    int8_t   _lastDir = 0;          // -1 reverse, 0 stopped, +1 forward (what the sim asked for)
+    uint32_t _restSince = 0;        // when it last came to rest (0 = moving)
+    uint32_t _kickEnd = 0;          // pull-away kick runs until this millis()
+    bool     _kicking = false;
 };
 
 extern Outputs Out;

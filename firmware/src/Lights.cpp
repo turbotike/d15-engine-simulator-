@@ -22,7 +22,17 @@ bool Lights::begin(uint8_t i2cAddr, float pwmHz) {
     Wire.beginTransmission(_addr);
     if (Wire.endTransmission() != 0) { _ok = false; return false; }
 
-    int pre = (int)lroundf(25000000.0f / (4096.0f * pwmHz)) - 1;
+    _hz = pwmHz;
+    chipSetup();
+
+    for (int i = 0; i < LT_COUNT; i++) { _last[i] = 0xFFFF; setDuty((uint8_t)i, 0); }
+    _haveLast = true;
+    _ok = true;
+    return true;
+}
+
+void Lights::chipSetup() {
+    int pre = (int)lroundf(25000000.0f / (4096.0f * _hz)) - 1;
     if (pre < 3)   pre = 3;
     if (pre > 255) pre = 255;
 
@@ -35,11 +45,6 @@ bool Lights::begin(uint8_t i2cAddr, float pwmHz) {
     // each ULN2803's 2.7k base resistor; in open-drain mode it can only sink,
     // and every light would stay dark with no error anywhere.
     wreg(MODE2, 0x04);
-
-    for (int i = 0; i < LT_COUNT; i++) { setDuty((uint8_t)i, 0); _last[i] = 0; }
-    _haveLast = true;
-    _ok = true;
-    return true;
 }
 
 void Lights::setDuty(uint8_t ch, uint16_t duty12) {
@@ -55,7 +60,9 @@ void Lights::setDuty(uint8_t ch, uint16_t duty12) {
     Wire.write(full ? 0x10 : 0x00);              // ON_H bit4 = full on
     Wire.write(full ? 0x00 : (off & 0xFF));      // OFF_L
     Wire.write(full ? 0x00 : ((off >> 8) & 0x0F)); // OFF_H
-    Wire.endTransmission();
+    // A write the chip did not acknowledge used to be remembered as done, so
+    // that lamp stayed wrong until its value next changed. Forget it instead.
+    if (Wire.endTransmission() != 0) { _last[ch] = 0xFFFF; _wfail++; }
 }
 
 void Lights::setF(uint8_t ch, float f) {
@@ -90,6 +97,34 @@ void Lights::update(const LightState& s, uint32_t nowMs) {
     // found still got hammered with failing I2C writes every 20 ms forever the
     // moment anyone hit the web light test - each one a NACK plus a bus timeout,
     // slowing loop() permanently with no symptom that points at the cause.
+    // SELF-HEALING (Mat 2026-12-16: lights "were working randomly"). Nothing
+    // here ever checked the chip again after boot: values were sent once, on
+    // change, and trusted. A PCA9685 that resets - a dip on its supply, a burst
+    // of noise from a brushed motor - wakes up ASLEEP with every output off,
+    // and it stayed that way until the next power cycle while the firmware
+    // carried on believing the lamps were lit. Once a second: read MODE1; if
+    // the chip is asleep or lost its setup, set it up again; then re-send every
+    // channel whether it changed or not.
+    static uint32_t chkMs = 0;
+    if (nowMs - chkMs >= 1000) {
+        chkMs = nowMs;
+        if (!_ok) {                                   // not found at boot: keep looking
+            Wire.beginTransmission(_addr);
+            if (Wire.endTransmission() == 0) {
+                chipSetup(); _ok = true; _haveLast = true; _resets++;
+                Serial.printf("[lights] PCA9685 appeared at 0x%02X - initialised\n", _addr);
+            }
+        } else {
+            int m = -1;
+            Wire.beginTransmission(_addr); Wire.write(MODE1);
+            if (Wire.endTransmission(false) == 0 && Wire.requestFrom((int)_addr, 1) == 1) m = Wire.read();
+            if (m >= 0 && ((m & 0x10) || !(m & 0x20))) {       // asleep, or auto-increment gone = it reset
+                chipSetup(); _resets++;
+                Serial.printf("[lights] PCA9685 had RESET (MODE1 0x%02X) - re-initialised, %lu so far\n", m, (unsigned long)_resets);
+            }
+        }
+        for (int i = 0; i < LT_COUNT; i++) _last[i] = 0xFFFF;   // force a full re-send below
+    }
     if (!_ok) return;
     if (_testOn) {
         for (int i = 0; i < LT_COUNT; i++) setF((uint8_t)i, _test[i] / 255.0f);

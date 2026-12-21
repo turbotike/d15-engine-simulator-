@@ -77,12 +77,17 @@ no laptop needed after the first flash.
   firing pulses are lifted, dropped and fattened one at a time, in a rhythm that
   is never the same twice, with the rpm kicking on every fat shot. On the rev
   limiter those injectors **pop**. A messed-up idle tune gives a random stumble
-  instead.
+  instead. Add a real recording of your own engine loping and the board plays
+  that at idle (see [the lope track](#optional-lope-track-lopeidlewav)).
 
 ### The truck
 - **10-speed transmission** with realistic shift timing. Downshifts have a neutral
   blip and upshifts are spread so they never sound metronomic. It holds gears
   while the jake is on, and you get neutral and reverse with a backup beeper.
+- **Power you can see on the ground.** Floor it and a built engine **skips gears**:
+  a mid build jumps two at a time through the low gears, a full build three at a
+  time with fast shifts. Third to top gear takes about a third less time on a
+  big build than the same truck shifting every gear.
 - **Clutch** with torque coupling and heat fade.
 - **Weight that matters.** Trailer load setting from bobtail to heavy haul, and
   aero and rolling drag. *Full Stop Time* sets how hard full brakes stop it. *Reverse Top Speed* sets how fast it backs up.
@@ -117,8 +122,10 @@ no laptop needed after the first flash.
   the injectors spray, so bigger injectors drink harder. Run it dry and it sputters
   and dies; hit REFUEL. Separately, the **battery protection** shuts the engine down
   at the LiPo's cut-off to save your pack.
-- **Receivers:** iBUS, SBUS or PWM, auto-detected. Every function can be remapped
-  to any channel.
+- **Receivers:** iBUS, SBUS or PWM, auto-detected or locked to one type. Built
+  around an **8-channel radio**: every function can go on any of the 8 channels
+  or be switched off, and an optional **shift switch** gives the horn and lights
+  switches a second job.
 - **CONTROL tab:** turn any free channel header into a servo output.
 - **Phone dashboard:** tach, speedo, boost, air, water, oil, pyro (EGT),
   volts, fuel, trans and hydraulics gauges, plus live dyno numbers.
@@ -238,32 +245,43 @@ Pin 1 is the **square pad**.
   for servos (steering out, suspension, hydraulics…).
 - **PWM:** one lead per channel into CH1–CH8. Headers the truck reads can't be
   used as outputs.
-- The mode is **auto-detected** at power-up.
+- The mode is **auto-detected** at power-up. If servos on the CH headers confuse
+  it, lock it: SETUP → Receiver, Throttle & Motor → **Receiver Type**.
+- In the same panel: **SET NEUTRAL** captures your throttle's rest position (the
+  board then learns the stick's end points as you use it), and the ESC start and
+  pull-away kick settings match the motor to the sound.
 
-**Default channel map** (change any of them under SETUP → RC Channel Map):
+**Default channel map** (change any of them under SETUP → RC Channel Map). The
+board uses **channels 1 to 8**; each function can be put on any of them or set
+to **Not used**:
 
 | Channel | Function |
 |---|---|
 | CH1 | Steering |
-| CH2 | Throttle: above centre = throttle, below = brake |
-| CH4 | Gear (park / forward / reverse) |
-| CH5 | Brake |
-| CH6 | Engine on/off |
-| CH7 | Lights |
-| CH8 | Horn |
-| CH9 | Jake brake (iBUS/SBUS) |
-| CH10 | AUX (iBUS/SBUS) |
+| CH3 | Throttle: above centre = throttle, below = brake |
+| CH5 | Engine on/off |
+| CH6 | Horn |
+| CH7 | Gear (park / forward / reverse) |
+| CH8 | Lights |
+| Not used | Jake brake |
+| Not used | Beacon / hazards (3-position switch) |
+| Not used | Shift switch |
+
+**Shift switch (optional).** Short of switches? Put the shift switch on a spare
+channel. While it is on, the **horn button turns the jake on and off** and each
+flick of the **lights switch steps beacon → hazards → off**. Switch it off and
+both go back to their normal jobs. Left at Not used, nothing changes.
 
 ### Steering servo
 On iBUS/SBUS the board can drive the steering servo itself. Set the header and
-endpoints under TUNE → Steering Servo. On PWM, the servo stays plugged into the
+endpoints under SETUP → Steering Servo. On PWM, the servo stays plugged into the
 receiver.
 
 ### Lights
 The light outputs **switch the ground side** through ULN2803 drivers. Wire
 each LED (with its resistor) from the **+5 V row (J7)** to its **switched pin
 (J8)**. The indicators: **J8.3 = left rear, J8.4 = left front, J8.5 = right
-rear, J8.6 = right front.** Use TUNE → Light Test to find each output; the full
+rear, J8.6 = right front.** Use SETUP → Light Test to find each output; the full
 map is in the schematic on the PCBWay project.
 
 ### Speakers
@@ -317,6 +335,7 @@ packs/rclc/
   tick1-3.wav          cooling ticks after shutdown
   (optional) hydpump.wav hydflow.wav    work-mode pump + relief loops
   (optional) danger.wav                 played once when the battery cut-off hits
+  (optional) lopeidle.wav               a real recording of the engine loping at idle
 ```
 All WAVs: **16-bit PCM, mono, 44.1 kHz**. `manifest.txt` looks like:
 ```
@@ -331,6 +350,25 @@ The rpm numbers are **measured**, not taken from the file name. They drive
 both the pitch and which loop plays.
 
 **The easiest way to make your own pack is the [Sound Studio](#sound-studio-make-your-own-engine).**
+
+### Optional lope track (`lopeidle.wav`)
+A big-injector engine lopes at idle. Out of the box the board makes that lope by
+reshaping the firing pulses in the pack's own engine and exhaust loops. For the
+real thing, add a recording of your engine actually loping:
+
+- Name it `lopeidle.wav` and put it in the pack folder: 16-bit WAV, at least 3
+  seconds of loping idle, 6 or more is better. In the Sound Studio, drop the
+  recording into the extras box and set it to **Lope idle**.
+- At power-up the board cuts the recording at the quiet point between swells and
+  levels it against the idle loops. While the engine lopes it plays the swells
+  in a random order, pitched with rpm, so it never sounds looped. It takes over
+  the idle and hands back to the normal loops by 1500 rpm.
+- Optional manifest line `lopeidle <rpm> lopeidle.wav` gives the rpm the
+  recording idles at. Without it the file plays at its recorded speed at a warm
+  idle (680 rpm).
+- The serial log says what it found, for example
+  `[pack]   lope track: 17 swells in 5.6 s`. With no file, or fewer than 3
+  swells, the lope works as before.
 
 ---
 
@@ -357,11 +395,11 @@ Six tabs along the bottom:
 | Tab | What's on it |
 |---|---|
 | **DASH** | The gauge cluster: tach, speedo, turbo boost, air, water, oil pressure, pyro (EGT), oil temp, brake application, volts, fuel, transmission, hydraulic pressure and temperature, plus last dyno and peak EGT / boost |
-| **TUNE** | Fuel and timing map, wastegate, the **PARTS** grid, engine health and **REBUILD ENGINE**, race mode, the dyno cell, simulated engine and load, steering servo, gears, light brightness, turn signals, light test |
-| **SOUND** | Master and per-sound volumes (start, shutdown, horn, air, park brake, reverse beeper, indicator click, air dryer, trailer coupling) and fades |
+| **TUNE** | Fuel and timing map, wastegate, the **PARTS** grid, engine health and **REBUILD ENGINE**, race mode, the dyno cell, truck load and driving feel |
+| **SOUND** | Master volume and one volume slider per sound: engine, exhaust, idle, lope, jake, turbo, blow-off, start, shutdown, horn, air, park brake, reverse beeper and the rest. Loudness and tone are set in the firmware; there is nothing else to tune |
 | **WORK** | Hydraulics / PTO, dump bed, wireless trailer and remote buttons |
 | **CONTROL** | Turn spare channel headers into servo outputs and drive them from the page |
-| **SETUP** | RC channel map, **Gyro (hills)**, **Active Suspension**, battery |
+| **SETUP** | In four groups. **Radio:** RC channel map, receiver / throttle / motor, gear, horn and light switch points. **Steering:** steering servo, turn signals. **Lights:** brightness and outputs, light test. **Truck:** battery, **Gyro (hills)**, **Active Suspension** |
 
 Settings save to the board's flash and survive power-off.
 
@@ -490,7 +528,9 @@ thinks. Getting the number is on you.
 Post your dyno sheet and your build. No sheet, no record.
 
 ### Health and the rebuild
-Melting a piston or throwing a rod kills the engine. **REBUILD ENGINE** opens
+The engine takes **four strikes**. Each time you overheat a piston or overload a
+rod it loses a quarter of its health and keeps running; the fourth one kills it.
+Engine health is on the TUNE tab. **REBUILD ENGINE** opens
 the overhaul mini-game on real C15 photos. Do it yourself (your hands decide the
 result) or pay for a professional rebuild to 100%.
 
@@ -621,6 +661,7 @@ reacting to, and each servo's position (red when it hits the travel limit).
 
 | Function | Behaviour |
 |---|---|
+| Lights switch | Up = on, down = off. Flick on-off-on within a second to step the mode: everything → markers only → roof lights → headlights → everything |
 | Headlights | On with the lights switch |
 | Tail / brake | Tail at marker level, full on the brake (unless an AUX is set as a dedicated brake light) |
 | Reverse | In reverse |
@@ -630,9 +671,10 @@ reacting to, and each servo's position (red when it hits the travel limit).
 | Beacon | Rotating-beacon effect |
 | AUX 1 / AUX 2 | Your choice: high beam, fog, roof bar, dedicated brake, second beacon |
 
-Brightness for each light is under TUNE → Light Brightness. **American combined
-rear** mode turns the tail lights into the indicators. TUNE → Light Test
-walks every channel.
+Brightness for each light is under SETUP → Light Brightness & Outputs. **American
+combined rear** mode (on by default) turns the tail lights into the indicators.
+SETUP → Turn Signals swaps left and right if yours come out backwards. SETUP →
+Light Test walks every channel.
 
 ---
 
@@ -695,7 +737,8 @@ Calibration. On USB alone the protection is off.
    the real rpm**, finds the steadiest stretch and cuts a clean loop on whole
    firing cycles.
 3. **Play** it the way the board will, with a simulated throttle.
-4. Add the extras: start, stop, jake, horn, air.
+4. Add the extras: start, stop, jake, horn, air, and a lope-idle recording if
+   you have one (see [the lope track](#optional-lope-track-lopeidlewav)).
 5. **Save to SD card**: pick the card and it writes `packs/rclc/`. Any pack
    already there is backed up first as `packs/rclc_backup_<date>`.
 6. Card back in the truck and power up.
@@ -763,6 +806,8 @@ Open the serial monitor (115200). Single keys:
 | `T` | Light test |
 | `R` | 7 s rpm trace |
 | `q` | Start the engine and log the start sequence |
+| `?` | Radio and lights readout: what the board sees on each channel |
+| `@` + letter + `0`–`8` | Put a function on a channel and save (`0` = not used). Letters: `S` steering, `T` throttle, `G` gear, `E` engine, `L` lights, `H` horn, `J` jake, `A` beacon/hazards, `X` shift switch. Example: `@J4` |
 
 Line commands start with `~` (several per line, space-separated):
 

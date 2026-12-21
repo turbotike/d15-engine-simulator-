@@ -105,6 +105,13 @@ private:
     bool    _testOn = false;
     uint16_t _last[LT_COUNT];
     bool    _haveLast = false;
+    float   _hz = 200.0f;
+    uint32_t _resets = 0, _wfail = 0;
+    void    chipSetup();
+public:
+    uint32_t resets() const { return _resets; }       // times the chip was found reset and re-initialised
+    uint32_t writeFails() const { return _wfail; }    // I2C writes that were not acknowledged
+private:
 
     void wreg(uint8_t reg, uint8_t val);
     void setF(uint8_t ch, float f);
