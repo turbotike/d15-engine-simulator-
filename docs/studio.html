@@ -1,28 +1,33 @@
+<meta charset="utf-8">
 <title>RCLC Sound Studio</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
 <style>
 /* Layout: the 5x5 grid is the page (engine row + exhaust row x five rpm holds); the test drive stays beside it. */
 :root{
-  --bg:#f4f2ee; --card:#ffffff; --soft:#ebe8e2; --line:#dcd7cf;
-  --fg:#1d2024; --dim:#5f646b; --accent:#d9861c; --accent-ink:#ffffff; --accent-soft:#fbe9d0;
-  --ok:#2f8f5b; --ok-soft:#dcf1e4; --warn:#a96a00; --warn-soft:#fbefd2; --bad:#c23a28; --bad-soft:#f9dfda;
-  --display:"Saira Condensed","Arial Narrow",Arial,sans-serif;
-  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
-  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  /* Same palette and fonts as the RCLC D15 phone control panel (WebPage.h). One dark theme. */
+  --bg:#07060d; --card:#0c0913; --soft:#1a1326; --line:#271a3a;
+  --fg:#f4ecff; --dim:#9d88bd; --accent:#b6f500; --accent-ink:#07060d; --accent-soft:#1c2906;
+  --ok:#28e1ff; --ok-soft:#07252c; --warn:#ffe600; --warn-soft:#2c2805; --bad:#ff2bb5; --bad-soft:#33092a;
+  --pink:#ff2bb5; --green:#b6f500; --cyan:#28e1ff; --purple:#a24bff; --yellow:#ffe600;
+  --display:Impact,'Haettenschweiler','Arial Narrow Bold','Arial Black',sans-serif;
+  --body:'Segoe UI',-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;
+  --mono:Consolas,ui-monospace,Menlo,monospace;
+  color-scheme:dark;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#15181b; --card:#1e2226; --soft:#272c31; --line:#343a40;
-  --fg:#eeebe4; --dim:#a3a9ae; --accent:#f0a540; --accent-ink:#1a1206; --accent-soft:#3a2c17;
-  --ok:#6fd39b; --ok-soft:#1d3428; --warn:#f2c461; --warn-soft:#3a3018; --bad:#f07a68; --bad-soft:#3d221e; color-scheme:dark}}
-:root[data-theme="dark"]{
-  --bg:#15181b; --card:#1e2226; --soft:#272c31; --line:#343a40;
-  --fg:#eeebe4; --dim:#a3a9ae; --accent:#f0a540; --accent-ink:#1a1206; --accent-soft:#3a2c17;
-  --ok:#6fd39b; --ok-soft:#1d3428; --warn:#f2c461; --warn-soft:#3a3018; --bad:#f07a68; --bad-soft:#3d221e; color-scheme:dark}
+body{position:relative;min-height:100vh}
+body::before{content:'';position:fixed;inset:0;z-index:-2;
+ background:
+  radial-gradient(900px 500px at 15% -5%, #ff2bb52a, transparent 60%),
+  radial-gradient(800px 500px at 95% 0%, #28e1ff22, transparent 60%),
+  radial-gradient(900px 700px at 50% 120%, #a24bff2e, transparent 60%),
+  var(--bg)}
+body::after{content:'';position:fixed;left:0;right:0;bottom:0;height:42vh;z-index:-1;opacity:.14;
+ background-image:linear-gradient(#28e1ff55 1px,transparent 1px),linear-gradient(90deg,#ff2bb555 1px,transparent 1px);
+ background-size:38px 38px;transform:perspective(340px) rotateX(62deg);transform-origin:bottom;pointer-events:none}
 html,body{background:var(--bg);color:var(--fg)}
 body{font-family:var(--body);font-size:16px;line-height:1.5;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 48px}
 .wrap{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
-h1,h2,h3{font-family:var(--display);font-weight:700;margin:0;text-wrap:balance;letter-spacing:.01em}
+h1,h2,h3{font-family:var(--display);font-weight:400;margin:0;text-wrap:balance;letter-spacing:1.5px;text-transform:uppercase}
+h1{background:linear-gradient(95deg,#ff2bb5,#ffe600 48%,#28e1ff);-webkit-background-clip:text;background-clip:text;color:transparent;display:inline-block}
 h1{font-size:36px;line-height:1.05}
 h2{font-size:24px;display:flex;align-items:center;gap:10px}
 h3{font-size:19px}
@@ -33,10 +38,12 @@ p{margin:0}
 @media (max-width:960px){.cols{grid-template-columns:minmax(0,1fr)}}
 .side{position:sticky;top:calc(env(safe-area-inset-top,0px) + 12px);display:flex;flex-direction:column;gap:22px}
 @media (max-width:960px){.side{position:static}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.card{background:linear-gradient(160deg,#140d20 0%,#0b0812 100%);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0;position:relative;overflow:hidden}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--accent),transparent 80%)}
+.side .card::before{background:linear-gradient(90deg,var(--cyan),transparent 80%)}
 .hint{color:var(--dim);font-size:14px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-button,.btn{font-family:var(--body);font-weight:600;font-size:15px;background:var(--soft);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;user-select:none;touch-action:none}
+button,.btn{font-family:var(--body);font-weight:800;letter-spacing:.5px;font-size:15px;background:var(--soft);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;user-select:none;touch-action:none}
 button:hover,.btn:hover{border-color:var(--accent)}
 button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within{outline:3px solid var(--accent);outline-offset:2px}
 button.primary,button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
@@ -45,9 +52,9 @@ select,input[type=text]{font-family:var(--body);font-size:15px;padding:8px 10px;
 /* the grid */
 .gridwrap{overflow-x:auto}
 .holds{display:grid;grid-template-columns:110px repeat(5,minmax(132px,1fr));gap:8px;min-width:790px}
-.holds .colh{font-family:var(--display);font-size:18px;font-weight:700;text-align:center;padding-bottom:2px}
+.holds .colh{font-family:var(--display);font-size:18px;font-weight:400;letter-spacing:1px;text-transform:uppercase;text-align:center;padding-bottom:2px}
 .holds .colh small{display:block;font-family:var(--body);font-size:12px;font-weight:500;color:var(--dim)}
-.holds .rowh{font-family:var(--display);font-size:18px;font-weight:700;display:flex;flex-direction:column;justify-content:center}
+.holds .rowh{font-family:var(--display);font-size:18px;font-weight:400;letter-spacing:1px;text-transform:uppercase;display:flex;flex-direction:column;justify-content:center}
 .holds .rowh small{font-family:var(--body);font-size:12px;font-weight:500;color:var(--dim)}
 .cell{border:2px dashed var(--line);border-radius:10px;padding:10px;min-height:128px;display:flex;flex-direction:column;gap:6px;justify-content:center;align-items:center;text-align:center;background:var(--soft);position:relative}
 .cell.over{border-color:var(--accent);background:var(--accent-soft)}
@@ -76,7 +83,7 @@ canvas{width:100%;max-width:100%;display:block}
 .drive3 button{padding:14px 6px;font-size:17px}
 .pedal{position:relative;height:70px;border-radius:12px;background:var(--soft);border:1px solid var(--line);overflow:hidden;cursor:pointer;touch-action:none}
 .pedal i{position:absolute;inset:0 auto 0 0;width:0;background:var(--accent);opacity:.85}
-.pedal span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--display);font-size:22px;font-weight:700;letter-spacing:.06em;pointer-events:none}
+.pedal span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--display);font-size:22px;font-weight:400;letter-spacing:.06em;pointer-events:none}
 .stats{display:flex;gap:10px}
 .stat{flex:1;text-align:center;background:var(--soft);border-radius:10px;padding:8px}
 .stat b{display:block;font-family:var(--mono);font-size:22px;font-variant-numeric:tabular-nums}
@@ -484,7 +491,7 @@ function drawTach(){
     tx.fillStyle=css(f.role==="eng"?"--accent":"--ok"); tx.beginPath(); tx.arc(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr,6,0,7); tx.fill();});
   const a=ang(S.rpm); tx.strokeStyle=css("--fg"); tx.lineWidth=6; tx.lineCap="round"; tx.beginPath(); tx.moveTo(cx,cy); tx.lineTo(cx+Math.cos(a)*(R-10),cy+Math.sin(a)*(R-10)); tx.stroke();
   tx.fillStyle=css("--fg"); tx.beginPath(); tx.arc(cx,cy,12,0,7); tx.fill();
-  tx.fillStyle=css("--dim"); tx.font="500 17px "+css("--body"); tx.fillText("x100 rpm  ·  orange = engine holds  ·  green = exhaust",cx,H-12);
+  tx.fillStyle=css("--dim"); tx.font="500 17px "+css("--body"); tx.fillText("x100 rpm  ·  green = engine holds  ·  blue = exhaust",cx,H-12);
 }
 
 // ---------------------------------------------------------------- controls
