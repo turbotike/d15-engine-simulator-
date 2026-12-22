@@ -25,6 +25,7 @@ no laptop needed after the first flash.
 ## Contents
 
 - [What it does](#what-it-does)
+- [How the throttle works](#how-the-throttle-works)
 - [What you need](#what-you-need)
 - [Ordering the board](#ordering-the-board)
 - [Soldering the board](#soldering-the-board)
@@ -141,6 +142,56 @@ no laptop needed after the first flash.
 - **CONTROL tab:** turn any free channel header into a servo output.
 - **Phone dashboard:** tach, speedo, boost, air, water, oil, pyro (EGT),
   volts, fuel, trans and hydraulics gauges, plus live dyno numbers.
+
+---
+
+## How the throttle works
+
+On a normal RC truck the throttle stick goes straight to the motor. Here it
+doesn't touch the motor at all. **Your stick is the fuel pedal of the simulated
+engine.** The engine, the gearbox and the truck's weight decide how fast the
+truck goes, and the board drives the ESC from that.
+
+```
+your stick  →  engine (fuel)  →  clutch + gearbox  →  the truck's weight  →  road speed  →  ESC  →  motor
+```
+
+What that means when you drive it:
+
+- **The stick sets how hard the engine works, and how high it revs.** It behaves
+  in gear exactly the way it does in neutral. Hold the stick part way and the
+  revs climb to that point and stay there, in whatever gear the truck is in.
+  Push toward the top of the stick, the revs reach about 2000 and the box takes
+  the next gear.
+- **The engine never gets more fuel than the stick asks for.** Half stick is
+  half fuel. A light touch is a light pull, in every gear.
+- **The motor follows the truck, not your thumb.** The sim works out a road speed
+  from the gear and the revs, and the ESC gets that share of the motor's speed.
+  So the truck picks up speed the way the engine can pull it, shift by shift,
+  and it does not jump when you move the stick.
+- **Power and weight are real.** A built engine's full fuel is far more fuel
+  than a stock one's, so the same stick pulls harder and gets through the gears
+  sooner. A heavier *Trailer Load* makes it slower and holds each gear longer.
+- **It still does what you tell it.** Light stick is a steady creep, you can hold
+  any speed you like in a gear, and letting off slows the truck down. With the
+  jake switch on, letting off brings the jake in.
+- **Below centre is the brake.** The brake side of the stick works the truck's
+  air brakes. *Brake Expo* softens the first part of it.
+- **Reverse is simpler.** There the truck's speed follows the stick directly, up
+  to *Reverse Top Speed*.
+
+Two settings match it to your truck (SETUP → Receiver, Throttle & Motor):
+
+- **Truck Speed Match** sets how fast the real truck goes for the same engine
+  sound. Turn it up and the truck reaches full motor speed lower in the gears,
+  for a quicker truck. Turn it down and you work up through more gears before
+  it is really moving.
+- **Motor Start Point** and **Start Kick** set how much signal the ESC gets the
+  moment the truck starts to move, so the wheels turn as soon as the engine
+  takes up the load.
+
+Race mode is the exception on fuel: there the stick is fuel and nothing else,
+with no rev hold, because a drag run is made flat out.
 
 ---
 
