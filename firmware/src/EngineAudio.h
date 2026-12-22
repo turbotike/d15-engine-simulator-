@@ -129,7 +129,7 @@ struct LopeParams {
     // and replayed in a random order): how much of the idle it takes over, and
     // the rpm where it has handed back to the synth lope.
     float grain  = 1.0f;   // 0 = synth lope only, 1 = the real clip owns the idle
-    float grainHi= 1500.0f;// fully handed back by this rpm (starts 250 below). Was 1100 - Mat 2026-12-16: "you can take it farther up the rpm before fading"
+    float grainHi= 1700.0f;// fully handed back by this rpm (starts 250 below). Was 1100 - Mat 2026-12-16: "you can take it farther up the rpm before fading"
     float grainJit = 0.03f;// each swell plays this much faster/slower, at random
     char  pattern[17] = "BmBmBmmssBmss";  // the feel: B CHUG, s chu, x miss, m normal
 };
@@ -261,6 +261,7 @@ public:
     // sliders for all sounds"). 1.0 = the level as tuned; the output stage is
     // already at its fixed maximum, these only set the balance under it.
     float volEngine = 1.0f, volExhaust = 1.0f, volJake = 1.0f, volLope = 1.0f;
+    float jakePitch = 0.78f;   // jake pitch/speed, share of the 2026-12-19 curve. FIXED, no slider (Mat: "no slider please it makes this feel cheap"); 70% by ear on the bench, then "make it a bit faster" -> 78%
     float volIdle = 1.0f;       // engine + exhaust at idle only: full effect to 900 rpm, gone by 1200
     float volLowAir = 1.0f;     // low-air buzzer
     float volLowBatt = 0.0f;    // low-battery clip (Shake Hands With Danger). OFF by default for now - Mat 2026-12-16: "turn the low batt off for now its loud"; the slider brings it back

@@ -82,7 +82,16 @@ const float EngineSim::gearRatio[N_GEARS] = {12.31f,8.99f,6.56f,4.79f,3.50f,2.55
 // 526 rpm drop on every shift, 1st to 10th. 1st unchanged at 373 so the launch
 // feels the same; top gear 22 = ~75 mph at the 1950 shift point.
 const float EngineSim::RPM_PER_MPH_BASE[N_GEARS] = {373,272,199,145,106,77,57,41,30,22};
-float       EngineSim::rpmPerMph[N_GEARS]        = {373,272,199,145,106,77,57,41,30,22};
+// street box: 1st = the old 4th (145), top unchanged (22), constant 23.3% step
+#if STREET_BOX_SCALE
+const float EngineSim::STREET_RPM_PER_MPH[N_GEARS] = {145.0f,117.6f,95.4f,77.3f,62.7f,50.9f,41.2f,33.5f,27.1f,22.0f};
+const float EngineSim::streetRatio[N_GEARS]        = {4.79f,3.88f,3.15f,2.55f,2.07f,1.68f,1.36f,1.10f,0.90f,0.73f};
+float       EngineSim::rpmPerMph[N_GEARS]          = {145.0f,117.6f,95.4f,77.3f,62.7f,50.9f,41.2f,33.5f,27.1f,22.0f};
+#else
+const float EngineSim::STREET_RPM_PER_MPH[N_GEARS] = {373,272,199,145,106,77,57,41,30,22};
+const float EngineSim::streetRatio[N_GEARS]        = {12.31f,8.99f,6.56f,4.79f,3.50f,2.55f,1.87f,1.36f,1.00f,0.73f};
+float       EngineSim::rpmPerMph[N_GEARS]          = {373,272,199,145,106,77,57,41,30,22};
+#endif
 
 const float EngineSim::RAD = 60.0f / (2.0f * 3.14159265f);
 // CAT C15 6NZ 550hp published curve: 1850 lb-ft plateau 1200-1400, 550hp @ 2100.
@@ -357,6 +366,7 @@ float EngineSim::chopMiss(float dt, float r, float thr) {
                        * clampf((r - 545.0f)/120.0f, 0, 1);
     float dRed  = base * clampf((r - 1990.0f)/110.0f, 0, 1)
                        * clampf((thr - 0.5f)/0.3f, 0, 1);
+    dIdle *= g_lopeDriveK;                     // no idle lope while driving forward
     float d = fmaxf(dIdle, dRed);
     g_chopD = d;
     if (d <= 0.02f) { g_hunt *= 0.98f; return 0; }
@@ -370,7 +380,7 @@ float EngineSim::chopMiss(float dt, float r, float thr) {
                                 g_huntHz = 0.6f + r01() * 1.0f; }               // 0.6-1.6 Hz, new each half
         float sw = sinf(g_huntPh * 6.2832f) * g_huntSign;                       // -1..1
         // only the idle band hunts; it is a governor-at-light-fuel thing
-        g_hunt = sw * lopeBand * thrGate;
+        g_hunt = sw * lopeBand * thrGate * g_lopeDriveK;
     }
 
     // ---- (A) one event per engine cycle (720 deg), the same slot every time
@@ -575,7 +585,7 @@ int EngineSim::powerLevel() const {
 }
 void EngineSim::stepCoupled(float dt, float throttle, float jakeAmt, float brake01, float mass) {
     if (g_clutchPedal > 0.5f) jakeAmt = 0.0f;            // clutch switch kills the jake, like the real truck
-    float ratioT = gearRatio[g_gear - 1] * DIFF * g_fdScale;   // g_fdScale: race rear end
+    float ratioT = ratioNow(g_gear) * DIFF * g_fdScale;   // g_fdScale: race rear end
     if (g_parkBrake) brake01 = max(brake01, 1.0f);       // spring brakes hold everything
     float we = g_rpm;
     float wt = g_speed * rpmPerMph[g_gear - 1];
@@ -602,6 +612,20 @@ void EngineSim::stepCoupled(float dt, float throttle, float jakeAmt, float brake
                  * (we / MAX_RPM);
     Teng -= g_ptoLoad * 260.0f * (we / MAX_RPM);         // hydraulic pump drag off the PTO
     float grab = (wt >= IDLE_RPM - 60.0f) ? 1.0f : clampf(throttle * 1.5f, 0, 1);
+    // STREET, PULLING AWAY IN THE TALL 1ST (street box, 2026-12-21). MEASURED
+    // on the bench, floored from rest: the clutch went straight to full grab
+    // and held the engine at 545 rpm - 200 under idle - for 0.6 s, then took
+    // 2.5 s to see 1000. The short old 1st hid this (wheel speed met idle by
+    // 1.8 mph); the new one does not until 4.7 mph. A driver feeds the clutch
+    // to keep the revs: ease the grab off as the engine nears idle.
+    // ...AND NOT BY THROTTLE. `throttle*1.5` as the grab meant a gentle pull-
+    // away held the clutch a third engaged however fast the engine spun:
+    // MEASURED at 22% stick, 2100 rpm on the limiter from 0 to 3 mph for 2 s.
+    // The driver's left foot follows the REVS: more grab as they rise, so the
+    // engine settles a little above idle (higher with more stick) and lugs the
+    // truck away until the wheels catch up.
+    if (!g_tblRace && !g_manual && wt < IDLE_RPM - 60.0f && throttle > 0.05f)
+        grab = clampf((we - (idleRpmNow() - 40.0f + 250.0f * throttle)) / 220.0f, 0.16f, 1.0f);
     // COMING TO A STOP ON THE JAKE: the driver declutches before he lugs it.
     //
     // With the box now HOLDING 4th down to a stop (JAKE_FLOOR_GEAR), wheel-rpm
@@ -901,11 +925,13 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
     // The locked branch derives SPEED from rpm through this table, so
     // changing it while rolling would step the road speed 18% in one tick.
     {
-        float want = g_raceMode ? RACE_FD_SCALE : 1.0f;
-        if (want != g_fdScale && g_speed < 1.0f) {
-            g_fdScale = want;
+        // ...and the gearbox with it: race keeps the real 10-speed its ladder
+        // was worked out on, the street runs the scale box (EngineSim.h).
+        if (g_raceMode != g_tblRace && g_speed < 1.0f) {
+            g_tblRace = g_raceMode;
+            g_fdScale = g_tblRace ? RACE_FD_SCALE : 1.0f;
             for (int i = 0; i < N_GEARS; i++)
-                rpmPerMph[i] = RPM_PER_MPH_BASE[i] * g_fdScale;
+                rpmPerMph[i] = g_tblRace ? RPM_PER_MPH_BASE[i] * g_fdScale : STREET_RPM_PER_MPH[i];
         }
     }
     // ---- DRAG CLOCKS ------------------------------------------------------
@@ -960,7 +986,7 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
         // rpm (it cuts out below that). Before, the jake SWITCH being on at idle
         // counted as injectors-off, which silenced the big-plunger lope until the
         // jake was turned off (Mat: "the lope didn't come on till I restarted").
-        bool fuelCut = throttle01 < 0.05f && ((jakeEngaged() && g_rpm > 1000.0f) || g_rpm > idleRpmNow() + 150.0f);
+        bool fuelCut = g_pedal < 0.05f && ((jakeEngaged() && g_rpm > 1000.0f) || g_rpm > idleRpmNow() + 150.0f);
         g_fuelOnK += ((fuelCut ? 0.0f : 1.0f) - g_fuelOnK) * fminf(1.0f, dt * 10.0f);
         g_chopTq *= g_fuelOnK; g_chopD *= g_fuelOnK;
     }
@@ -1050,8 +1076,37 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
           fuelTgt = gov + (clampf(g_throttle * 0.95f, 0, 1.0f) - gov) * g_stageHold;
       } else {
           g_stageHold = 0.0f;
-          float ge = (target - g_rpm) / MAX_RPM;                       // how far it's been pulled down
-          fuelTgt = clampf(g_throttle * 0.9f + fmaxf(0.0f, ge) * 1.6f, 0.08f, 1.0f);
+          // THE STICK IS THE FUEL, AND ONLY THE FUEL (Mat 2026-12-21: "it feels
+          // like its giving 100% fuel as soon as i press the throttle, 100%
+          // throttle should be 100% fuel"). He was right. This used to be
+          //     throttle*0.9 + 1.6 * (how far the revs are under the stick's rpm)
+          // an all-speed governor: any time the engine was turning slower than
+          // the stick "asked for" it piled fuel on. MEASURED on the bench at
+          // 56% stick: fuel 0.86-0.90 from 800 to 1400 rpm, i.e. every pull-
+          // away and every landing after an upshift was nearly flat out, and
+          // it only came back to 0.52 once the revs were up. Now fuel = stick.
+          // The only extra is the idle governor, so it cannot be lugged dead.
+          // ...AND THE STICK SETS HOW HIGH IT MAY REV (Mat, same night: "i didnt
+          // feel like the throttle was spongy ... it only shifts when it gets to
+          // 2000 so why was it shifting at part throttle"). Fuel = stick alone
+          // still let a light stick wind out every gear: bobtail with a big
+          // tune, 20% fuel is more than the road needs, so the revs climbed to
+          // the shift point anyway. A driver's foot is a rev request: this is
+          // the all-speed governor most mechanical diesels have. The stick
+          // maps to an rpm ceiling, the way it does in neutral, and the fuel fades out over the last 160 rpm
+          // under it. Part stick now HOLDS the gear at a steady rpm - road
+          // speed follows the stick, like Reverse - and never more fuel than
+          // the stick. Race mode keeps plain stick = fuel.
+          float gov = 1.0f;
+          if (!g_raceMode) {
+              // Same map as neutral: full stick = the whole rev range (Mat:
+              // "pretend its in neutral, now pretend its not, and when it revs
+              // to 2000 it shifts"). 2260 so that full stick still has full
+              // fuel at the 2100 limiter; the box shifts near the top of the stick.
+              const float ceil = idleNow + g_throttle * (2260.0f - idleNow);
+              gov = clampf((ceil - g_rpm) / 160.0f, 0, 1);
+          }
+          fuelTgt = clampf(g_throttle * gov + clampf((idleNow + 30.0f - g_rpm) * 0.004f, 0.0f, 0.25f), 0.0f, 1.0f);
       }
       // SHIFT FUEL CUT IS DIRECT, not lagged - and this is why boost fell on
       // every gear change.
@@ -1158,7 +1213,7 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
     // the driver's; it comes off silently now.
     const float drvBrake = brake01;
     g_drvBrakeIn = drvBrake;
-    if (g_jakeAmt > 0.3f && g_throttle < 0.1f && g_state == ES_RUN && !g_parkBrake) {
+    if (g_jakeAmt > 0.3f && g_pedal < 0.1f && g_state == ES_RUN && !g_parkBrake) {
         float need = clampf((JAKE_BRAKE_MPH - g_speed) / JAKE_BRAKE_MPH, 0, 1);
         float want = need * JAKE_BRAKE_MAX * g_jakeAmt;
         // AND BRING IT ALL THE WAY TO A STOP.
@@ -1402,6 +1457,22 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
             // which is what "reverse doesn't work" was. Manual mode hits it far more
             // often because every flick of the shift lever starts a shift.
             if (g_reverse || !g_drive) { shifting = false; shiftTo = 0; }
+            // ...after the same hang as a plain shift (Mat: "now do that with the
+            // jake shifting"): he lifts, the revs sit for 0.12 s, THEN the jake
+            // comes on and pulls them down. 0.12 + 0.20 = a 0.32 s change.
+            g_jakeShift = shifting && shiftTo > g_gear && g_jakeAmt > 0.3f && !g_raceMode && !g_manual
+                          && g_shiftEl >= 0.12f;
+            {   float want = 1.0f;   // the no-lope-while-rolling gate is OFF (Mat 2026-12-21 late: "remove the roling thing") - it lopes in Drive again
+                g_lopeDriveK += (want - g_lopeDriveK) * min(1.0f, dt / 0.4f);
+            }
+            // STOPPED IN DRIVE = SITTING IN 1ST. MEASURED 2026-12-21: a hard stop
+            // from 62 mph left the box in 9th at 0 mph and it then rowed 9-8-7...
+            // one change a second for nine seconds, standing still, with the
+            // shift duck on the engine the whole time. A driver just takes 1st.
+            if (g_drive && !g_reverse && !g_manual && !g_raceMode && g_speed < 0.3f
+                && g_throttle < 0.05f && (g_gear > 1 || shifting)) {
+                g_gear = 1; g_manReq = 1; shifting = false; shiftTo = 0;
+            }
             // RACE MASS OVERRIDES THE TRAILER LOAD. A drag truck has no
             // trailer and a stripped chassis; carrying 32 t into a race run
             // is why it bogged whatever gear it launched in.
@@ -1440,7 +1511,7 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
                 if (tqRaw > 0) tqRaw *= frc;
                 float acc = 77.0f + 0.050f*rpm + 3.63e-5f*rpm*rpm;
                 float tJake = 0.0f;
-                if (jakeEngaged() && g_throttle < 0.05f && rpm > 1000.0f) {
+                if (jakeEngaged() && rpm > 1000.0f) {
                     // hp from the Jacobs table -> Nm, linear in rpm between 1100 and 2100
                     float hp = 117.0f + (rpm - 1100.0f) * (400.0f - 117.0f) / 1000.0f;
                     tJake = fmaxf(0.0f, hp) * 7121.0f / rpm * clampf((rpm - 1000.0f) / 100.0f, 0, 1) * g_jakeAmt;
@@ -1515,10 +1586,27 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
                     // Race: a drag shift is slammed and the driveline pulls
                     // the engine down to the next gear; street waits for the
                     // revs to fall on their own.
-                    rpm += (revTgt-rpm)*min(1.0f, dt*(g_raceMode ? 9.0f : 3.4f));
+                    // jake shift: the brake hauls the revs down about twice as fast
+                    float k = g_raceMode ? 9.0f : (g_jakeShift ? 13.0f : 3.4f);
+                    // THE REVS HANG WHEN HE LIFTS (Mat 2026-12-21: "he lets off the
+                    // throttle too fast before he goes to shift, the real truck rpm
+                    // would hang a bit"). The exponential glide fell fastest in the
+                    // first frame. A heavy flywheel with nothing braking it sits for
+                    // a moment, then rolls off: hold it nearly flat for 0.15 s, ease
+                    // the fall in over the next 0.25 s, and finish a little quicker
+                    // so the whole change takes about as long as before. Not on a
+                    // jake shift, a race shift or a slammed full-power one.
+                    const bool slam = g_throttle > 0.90f && powerLevel() >= 2;
+                    if (!g_raceMode && !g_jakeShift && !slam)
+                        k = 5.0f * clampf((g_shiftEl - 0.15f) / 0.25f, 0.06f, 1.0f);
+                    rpm += (revTgt-rpm)*min(1.0f, dt*k);
                 }
                 g_load=0;
+                g_shiftEl   += dt;
                 shiftTimer  -= dt;
+                // Mat: "the jake shifts take too long, its just a couple braps".
+                // 0.45 s was still a pause; a jake shift is out, brap-brap, in.
+                if (g_jakeShift && neutralTimer > 0.20f) neutralTimer = 0.20f;
                 if (neutralTimer > 0.0f) neutralTimer -= dt;
 
                 // ENGAGE ONLY WHEN THE DRIVER WOULD ACTUALLY HAVE THE LEVER IN.
@@ -1588,7 +1676,7 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
                 // no float shift and then held for seconds. Moved below.
                 g_load = g_throttle;
             }
-            if (shifting) g_shiftCut = 0.55f; else g_shiftCut += (1-g_shiftCut)*min(1.0f,dt*8.0f);
+            if (shifting) g_shiftCut = 0.55f; else { g_shiftCut += (1-g_shiftCut)*min(1.0f,dt*8.0f); g_shiftEl = 0; }
             break;
         }
         // ES_STOP. The rpm ramp here USED to be audible: the ladders kept
@@ -1644,7 +1732,7 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
         // revs, because an engine brake only works up in the rev range. Drop at
         // 1550 and the revs land near 2000 after the change, which is where a
         // Jake actually holds a truck back.
-        bool jakeDown = (g_jakeAmt > 0.3f && g_throttle < 0.1f);
+        bool jakeDown = (g_jakeAmt > 0.3f && g_pedal < 0.1f);
         float dnPoint = jakeDown ? JAKE_DOWNSHIFT : DOWNSHIFT;
         dnPoint += g_dnJitter;      // this driver's offset for THIS change
 
@@ -1788,12 +1876,15 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
                 else if (g_throttle > 0.90f) {
                     const int lvl = powerLevel();
                     if (lvl > 0) {
-                        int cand = g_gear + (lvl >= 2 ? 3 : 2);
+                        // street box 2026-12-21 (23% steps): +2 is a 1.52 jump and
+                        // lands near 1350, +4 is 2.31 - about what +1.5 and +3 were
+                        int cand = g_gear + (lvl >= 2 ? (STREET_BOX_SCALE ? 4 : 3) : 2);
+                        // real box, level 1: a skip above 5th landed off-boost (measured 12-19)
+                        if (!STREET_BOX_SCALE && lvl == 1 && cand > 5) cand = g_gear + 1;
                         if (cand > topGear) cand = topGear;
                         // MEASURED: at level 1 a skip above 5th lands at 1100 rpm
                         // with no boost and sat 12.5 s in 7th - slower than stock.
                         // The mid range only has the torque to skip the low gears.
-                        if (lvl == 1 && cand > 5) cand = g_gear + 1;
                         const float minLand = 1000.0f;
                         while (cand > g_gear + 1 && g_speed * rpmPerMph[cand - 1] < minLand) cand--;
                         next = cand;

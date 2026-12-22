@@ -47,6 +47,7 @@ Settings Cfg;
 
 // ---- control state ---------------------------------------------------------
 static float throttle01 = 0, brake01 = 0, jakeAmt = 0;
+static float g_pedalIn = 0, g_pedalOut = 0;   // throttle before / after the expo curve
 static float g_bestB = 0, g_bestF = 0, g_bestT = 0;   // 'D' dyno sweep result, applied by 'V'
 static bool  inDrive = false, inReverse = false, engineOn = false;
 static bool  bHead = false, bHigh = false, bHorn = false;
@@ -63,6 +64,14 @@ static uint8_t g_webJake  = 0;         // JAKE_CYCLE: 0 off, 1 LO, 2 HI
 static bool  g_workBtn = false;        // WORK MODE button latch (cleared on leaving PARK)
 static bool  g_hydDrive = false;       // work mode is using the throttle/steering sticks (last loop)
 static bool g_fastTrace = false;       // '|' : 25 Hz engine trace for bench measurements
+// BENCH KEYS AND EXPO. The 0-9 / space / b keys write throttle01 and brake01
+// once, but the expo curve below runs every loop - so on the bench it was
+// re-applied to its own output and anything short of full stick decayed to
+// zero in a second (measured 2026-12-21: key 5 read thr 0.00, key b never
+// braked). The radio path is unaffected: it recomputes both every loop. Keep
+// the raw key values and feed them in fresh while the outputs are untouched.
+static bool  g_benchKeys = false;
+static float g_benchThrRaw = 0, g_benchBrkRaw = 0, g_benchThrOut = 0, g_benchBrkOut = 0;
 static float g_benchStick = 0.5f;      // bench: last 0-9 key, stands in for the Fn 1 stick in work mode
 static bool g_benchPark = false;        // bench '~park=1': the park brake without an RC gear channel
 static uint32_t g_crankTraceUntil = 0;  // bench Q: start the engine and log the start sequence audio
@@ -162,8 +171,8 @@ static void benchKeys() {
             Engine.applyParts(); Engine.boostMax = 28.0f;
             for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.0f; Engine.timMap[i] = ST[i]; }
             Serial.printf("[demo] power level %d engine (ram only)\n", Engine.powerLevel()); } break;
-        case ' ': throttle01 = 0; g_benchStick = 0.5f; break;
-        case 'b': brake01 = (brake01 > 0.05f) ? 0.0f : 0.8f; break;
+        case ' ': throttle01 = 0; g_benchStick = 0.5f; g_benchKeys = true; g_benchThrRaw = g_benchThrOut = 0; break;
+        case 'b': brake01 = (g_benchBrkRaw > 0.05f) ? 0.0f : 0.8f; g_benchKeys = true; g_benchBrkRaw = g_benchBrkOut = brake01; break;
         case 'l': bHead = !bHead; break;
         case 'h': bHigh = !bHigh; break;
         case 'k': bBeacon = !bBeacon; break;
@@ -236,6 +245,13 @@ static void benchKeys() {
         // a max-tune session took four blind probes to explain.
         // 'N' = settings storage report: bytes held in the new "rclc" NVS area and
         // the pre-rename "dieselcore" one (proves the one-time migration happened)
+        // 'p' 'O' = jake pitch trim down / up 5% (RAM until Save on the page)
+        case 'p': EngAudio.jakePitch = fmaxf(0.40f, EngAudio.jakePitch - 0.05f); Serial.printf("[snd] jake pitch %.0f%%\n", EngAudio.jakePitch * 100.0f); break;
+        case 'O': EngAudio.jakePitch = fminf(1.30f, EngAudio.jakePitch + 0.05f); Serial.printf("[snd] jake pitch %.0f%%\n", EngAudio.jakePitch * 100.0f); break;
+        // '+' = Truck Speed Match back to stock (100%) and SAVED
+        case '+': Cfg.speedMatch = 100.0f; Web.saveAll(); Serial.println("[cfg] Truck Speed Match = 100 (saved)"); break;
+        // '^' = heaviest trailer load, RAM ONLY (bench demos; reboot restores the saved load)
+        case '^': Cfg.trailerLoad = 3.0f; Serial.println("[bench] load: heaviest (RAM only)"); break;
         case 'N': {
             Preferences a, b; size_t na = 0, nb = 0;
             if (a.begin("rclc", true))       { na = a.getBytesLength("store"); a.end(); }
@@ -478,7 +494,7 @@ static void benchKeys() {
         case 'T': Lite.testAll(255); break;
         case 't': Lite.testClear(); break;
         default:
-            if (c >= '0' && c <= '9') { throttle01 = (c - '0') / 9.0f; g_benchStick = throttle01; }
+            if (c >= '0' && c <= '9') { throttle01 = (c - '0') / 9.0f; g_benchStick = throttle01; g_benchKeys = true; g_benchThrRaw = g_benchThrOut = throttle01; }
             break;
     }
 }
@@ -523,6 +539,7 @@ static void readRc() {
         const float fullUp = g_calOn ? fmaxf(g_thrUp * 0.96f, 100.0f) : (500.0f - db);
         const float fullDn = g_calOn ? fmaxf(g_thrDn * 0.96f, 100.0f) : 380.0f;
         throttle01 = (up > 0) ? fminf(up / fullUp, 1.0f) : 0.0f;
+        g_benchKeys = false;                       // a real radio owns the sticks
         brake01    = (dn > 0) ? fminf(dn / fullDn, 1.0f) : 0.0f;
     }
 
@@ -871,6 +888,8 @@ void loop() {
         switch (Serial.read()) {
             case 'B': capBegin(); break;
             case '?': diagDump(); break;
+            // '+' = Truck Speed Match back to stock (100%), saved - works with the radio on
+            case '+': Cfg.speedMatch = 100.0f; Web.saveAll(); Serial.println("[cfg] Truck Speed Match = 100 (saved)"); break;
             // '$' = MAX HP TUNE on THIS truck, saved: fuel 1.60 and +8 degrees in every
             // cell, wastegate 120 psi, 3000 hp power class. It WILL melt if you lean on it.
             case '$': for (int i = 0; i < 8; i++) { Engine.fuelMap[i] = 1.60f; Engine.timMap[i] = 8.0f; }
@@ -946,12 +965,24 @@ void loop() {
 
     // throttle expo: 0 = linear, 1 = full cubic (standard RC curve)
     {
+        if (g_benchKeys) {                               // see g_benchKeys: undo last loop's curve
+            if (throttle01 == g_benchThrOut) throttle01 = g_benchThrRaw;
+            if (brake01    == g_benchBrkOut) brake01    = g_benchBrkRaw;
+        }
         float e = Cfg.throttleExpo, t = throttle01;
-        if (e > 0.001f) throttle01 = e * t * t * t + (1.0f - e) * t;
+        g_pedalIn = t;                                   // the stick itself, for "foot off the pedal"
+        // NO EXPO ON THE THROTTLE any more (Mat 2026-12-21: "screw the expo just
+        // put that on the brake, the expo was trying to fix this problem" - the
+        // problem being the box flying through its low gears, fixed by the
+        // street ratios). At 90% it left the first third of the stick dead.
+        // The setting now bends the BRAKE side only.
+        (void)t;
+        g_pedalOut = throttle01;
         // the brake side gets the same curve (it had none): light braking is
         // fine, full stick is still full brake
         float b = brake01;
         if (e > 0.001f && b < 1.0f) brake01 = e * b * b * b + (1.0f - e) * b;
+        if (g_benchKeys) { g_benchThrOut = throttle01; g_benchBrkOut = brake01; }
     }
 
     // Every pass, not just at boot. Setting this once in setup() meant the
@@ -1050,6 +1081,9 @@ void loop() {
 
     Engine.setLoadLevel(Cfg.trailerLoad);
     Engine.setStopTime(Cfg.fullStopTime);
+    // anything that added throttle after the curve (a downshift blip, the PTO)
+    // counts as a foot on the pedal too
+    Engine.setPedal(fabsf(throttle01 - g_pedalOut) < 1e-4f ? g_pedalIn : fmaxf(g_pedalIn, throttle01));
     Engine.update(dt, throttle01, inDrive, inReverse, jakeAmt, 1.0f, brake01);
     Hyd.tick(dt, Engine.rpm(), Engine.running(), hydCmd);
     Engine.setPtoLoad(Hyd.ptoLoad());
@@ -1193,7 +1227,7 @@ void loop() {
         if (!(melted && haveBang))
         EngAudio.playShot(&Pack.shStop,
                           Cfg.volShutdown * (melted ? 26.00f : 18.00f), DC_SHOT_ENG);
-        tickHeat = 1.0f; tickTimer = 1.6f;   // first tick lands inside stop.wav
+        tickHeat = 1.0f; tickTimer = 2.6f;   // first tick as stop.wav dies away
     }
     {   float ba = Engine.takeBovAmp();
         if (ba > 0.01f)
@@ -1218,9 +1252,13 @@ void loop() {
             // level set from the web UI.
             EngAudio.playShot(&Pack.shTick[(int)(millis() % (uint32_t)Pack.nTick)],
                               Cfg.volTick * 22.0f, DC_SHOT_TICK);
-            tickHeat *= 0.94f;
-            tickTimer = (0.3f + (millis() % 700) * 0.001f) / fmaxf(tickHeat, 0.15f);
-            if (tickTimer > 6.0f) tickTimer = 6.0f;
+            // FEWER, AND SPREAD OUT (Mat 2026-12-21: "theres just too many at
+            // the start"). Was 0.3-1.0 s apart cooling 6% a tick = ~48 ticks,
+            // a dozen of them in the first ten seconds. Now 1.0-2.6 s apart
+            // cooling 12% a tick = ~23 ticks, five in the first ten seconds.
+            tickHeat *= 0.88f;
+            tickTimer = (1.0f + (millis() % 1600) * 0.001f) / fmaxf(tickHeat, 0.15f);
+            if (tickTimer > 9.0f) tickTimer = 9.0f;
         }
     }
 

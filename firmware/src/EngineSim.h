@@ -429,9 +429,27 @@ public:
     // CUT-OUT BELOW ~1000 rpm like a real Jacobs (it was 660, so it barked at idle -
     // Mat: "the jake doesn't shut off at idle"). g_jakeRpmOk carries the hysteresis:
     // on above 1050, off below 950, so it can't flicker at the line.
+    // "FOOT OFF THE PEDAL" IS THE STICK, NOT THE CURVE (Mat 2026-12-20: "the jake
+    // comes on well befor neutral"). Throttle expo bends the stick before it gets
+    // here: at 90% expo a 30% pull is only 5% throttle, so every "throttle
+    // closed" test below fired with the trigger a third of the way in. The jake
+    // and the overrun fuel cut now look at where the stick really is.
+    void     setPedal(float raw01) { g_pedal = raw01; }
+    float    pedal() const { return g_pedal; }
     bool     jakeEngaged()const { return g_jakeAmt > 0.01f && g_state == ES_RUN &&
                                           g_clutchPedal < 0.5f &&                                     // clutch switch interlock
-                                          g_throttle < 0.05f && g_jakeRpmOk; }
+                                          (g_pedal < 0.05f || g_jakeShift) && g_jakeRpmOk; }
+    // JAKE SHIFT (Mat 2026-12-21: "you know how he lets off to shift, can we
+    // have it fire the jake if its on so we're jake shifting"). With the jake
+    // switch on, every UPSHIFT fires the jake while the box is between gears:
+    // it barks and pulls the revs down to the next gear quicker, so the change
+    // is shorter. The stick can stay where it is - the shift is the lift.
+    bool     jakeShift() const { return g_jakeShift; }
+    // NO LOPE ROLLING DOWN THE ROAD (Mat 2026-12-21: "when loping while driving
+    // its still wavy, i like it in reverse and neutral"). 1 = lope as tuned,
+    // 0 = none. Full in neutral, in reverse and stopped in Drive; fades out
+    // between 1 and 4 mph going forward.
+    float    lopeDriveK() const { return g_lopeDriveK; }
     // jakeEngaged() above is the AUDIO gate and matches the sim - it barks in neutral.
     // This is the "actually retarding the truck" gate: in gear and rolling. Brake lights,
     // the ESC drag brake and anything physical must use THIS one, or the jake sounding
@@ -516,7 +534,15 @@ private:
     // point shortens exactly the gears that were already too short (g5 drops
     // from 0.91 s to 0.71 s), so the floor moved up to cut them out. Nine
     // shifts on the jake became six, then five.
-    static constexpr int   JAKE_FLOOR_GEAR = 5;      // ~9.4 mph at the dn point
+    // STREET_BOX_SCALE picks the street gearbox: 1 = the scale box (1st = old
+    // 4th, 23% steps), 0 = the real 10-speed (37% steps). Tried at 1 on
+    // 2026-12-21; then the over-fuelling was found (EngineSim.cpp, "THE STICK
+    // IS THE FUEL") and Mat asked "maybe now we put the ratios back?". Flip
+    // this one number to compare - everything that depends on it follows.
+#ifndef STREET_BOX_SCALE
+#define STREET_BOX_SCALE 1
+#endif
+    static constexpr int   JAKE_FLOOR_GEAR = STREET_BOX_SCALE ? 2 : 5;      // street box 2026-12-21: 2nd there is where the old 5th was (118 vs 106 rpm/mph)
 
     // Below that, the driver gets on the brake pedal. This is a REAL brake
     // application - it goes through the same air relay as the RC brake input,
@@ -664,6 +690,16 @@ private:
     // RACE_FD_SCALE) and this table is the one place the final drive lives.
     // RPM_PER_MPH_BASE is the 3.55 street truck it is scaled from.
     static const float RPM_PER_MPH_BASE[N_GEARS];
+    // STREET BOX (2026-12-21). The table above is a real 10-speed and stays the
+    // RACE box. On the street a 1/14 truck crossed its 1st-3rd in under a
+    // second - Mat: "even the stock tune it flys through the gears ... it
+    // doesent scale well ... just change the ratios". The street box is still
+    // ten gears, but 1st is as tall as the old 4th and the rest are spread
+    // evenly up to the same top gear: 23% steps instead of 37%.
+    static const float STREET_RPM_PER_MPH[N_GEARS];
+    static const float streetRatio[N_GEARS];
+    bool  g_tblRace = false;               // which table rpmPerMph currently holds
+    float ratioNow(int gear) const { return (g_tblRace ? gearRatio : streetRatio)[gear - 1]; }
     static float       rpmPerMph[N_GEARS];
     // THE RACE REAR END. 10th at 2100 rpm on the 3.55 is 95.5 mph, so the
     // truck reached the limiter BEFORE the stripe and leaned on it. A
@@ -716,6 +752,10 @@ static const float RAD;
     uint8_t g_chopCyl=0;
     uint32_t g_chopSeq=0; bool g_chopBark=false;
     float g_hunt=0, g_huntPh=0, g_huntHz=1.0f, g_huntSign=1.0f;
+    float g_pedal=0;                       // the stick before expo, 0..1 (setPedal)
+    bool  g_jakeShift=false;               // jake firing through an upshift
+    float g_shiftEl=0;                     // seconds into the current shift
+    float g_lopeDriveK=1.0f;               // lope gate: 0 while driving forward
     bool  g_jakeRpmOk=false;               // jake low-rpm cut-out (hysteresis), see jakeEngaged()
     float g_chopDeep=0, g_lopeMess=0, g_lopeWant=0; uint32_t g_lopeStep=0; bool g_chopRhythm=false;
     // Two detuned random walks that make the lope APERIODIC - see the long

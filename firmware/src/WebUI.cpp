@@ -234,9 +234,33 @@ static const int WEB2_EE_ADDR = 300;
 static const uint16_t WEB2_MAGIC = 0xB200;          // | row count
 static_assert(WEB2_EE_ADDR + 2 + NKNOB2 * 4 <= 500, "WEB2 block runs into the parts store at 500");
 
+// KNOBS3: KNOBS2 is full (its EEPROM block ends at the parts store). These are
+// saved by NAME in Preferences, so rows can be added or removed freely and a
+// setting that was never saved simply keeps its default.
+static Knob KNOBS3[] = {
+    { "_spare",   &g_retiredKnob[7], -1e6f, 1e6f, 1.0f },   // keeps the table non-empty (soft range removed 2026-12-21 at Mat's request)
+};
+static const int NKNOB3 = sizeof(KNOBS3) / sizeof(KNOBS3[0]);
+static void knobs3Load() {
+    Preferences p; if (!p.begin("rclc_k3", true)) return;
+    for (int i = 0; i < NKNOB3; i++) {
+        float v = p.getFloat(KNOBS3[i].key, *KNOBS3[i].ptr);
+        float lo = KNOBS3[i].lo * KNOBS3[i].scale, hi = KNOBS3[i].hi * KNOBS3[i].scale;
+        if (isfinite(v)) *KNOBS3[i].ptr = v < lo ? lo : (v > hi ? hi : v);
+    }
+    p.end();
+}
+static void knobs3Save() {
+    Preferences p; if (!p.begin("rclc_k3", false)) return;
+    for (int i = 0; i < NKNOB3; i++)
+        if (p.getFloat(KNOBS3[i].key, NAN) != *KNOBS3[i].ptr) p.putFloat(KNOBS3[i].key, *KNOBS3[i].ptr);   // only what changed
+    p.end();
+}
+
 static Knob* findKnob(const String& k) {
     for (int i = 0; i < NKNOB; i++)  if (k == KNOBS[i].key)  return &KNOBS[i];
     for (int i = 0; i < NKNOB2; i++) if (k == KNOBS2[i].key) return &KNOBS2[i];
+    for (int i = 0; i < NKNOB3; i++) if (k == KNOBS3[i].key) return &KNOBS3[i];
     return nullptr;
 }
 
@@ -396,6 +420,10 @@ static void hSettings() {
         j += ",\""; j += KNOBS2[i].key; j += "\":";
         j += String(*KNOBS2[i].ptr / KNOBS2[i].scale, 3);
     }
+    for (int i = 0; i < NKNOB3; i++) {
+        j += ",\""; j += KNOBS3[i].key; j += "\":";
+        j += String(*KNOBS3[i].ptr / KNOBS3[i].scale, 3);
+    }
     j += ",\"sigRev\":"; j += (Chan.of(CH_SIGREV) != 0) ? "1" : "0";
     j += ",\"chShift\":"; j += String((int)Chan.shift());
     for (int i = 0; i < NCHKEY; i++) {
@@ -470,6 +498,7 @@ static void hSave() {
     tuneSave();
     knobsSave();            // writes, no commit
     knobs2Save();
+    knobs3Save();
     Chan.save();            // writes, no commit
     Engine.saveParts();     // writes, no commit
     EEPROM.commit();        // one blob write
@@ -501,7 +530,7 @@ static void tuneLoad() {
 
 void WebUI::saveAll() {
     tuneSave();
-    knobsSave(); knobs2Save(); Chan.save(); Engine.saveParts(); EEPROM.commit();
+    knobsSave(); knobs2Save(); knobs3Save(); Chan.save(); Engine.saveParts(); EEPROM.commit();
 }
 
 static void hReset() {
@@ -721,6 +750,7 @@ static void hLightTest() {
 bool WebUI::begin(const char *ssid, const char *pass) {
     knobsLoad();                              // saved tuning before the radio
     knobs2Load();
+    knobs3Load();
     tuneLoad();
 
     // AP + STA: the STA side never connects, it is what ESP-NOW sends on for

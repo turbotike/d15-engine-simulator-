@@ -582,6 +582,12 @@ bool SoundPack::loadFromSD(const char *packName) {
     Serial.printf("[pack]   exhaust %d rung%s:", nCoast, nCoast == 1 ? "" : "s");
     for (int i = 0; i < nCoast; i++) Serial.printf(" %.0f", coast[i].rpm);
     Serial.println(" rpm");
+    // loop lengths, so a short-loop card can be told from a long-loop one over USB
+    Serial.print("[pack]   loop seconds, engine:");
+    for (int i = 0; i < nEng; i++) Serial.printf(" %.2f", eng[i].len / eng[i].rate);
+    Serial.print("  exhaust:");
+    for (int i = 0; i < nCoast; i++) Serial.printf(" %.2f", coast[i].len / coast[i].rate);
+    Serial.println();
     if (nPull) {
         Serial.printf("[pack]   loaded  %d rung%s:", nPull, nPull == 1 ? "" : "s");
         for (int i = 0; i < nPull; i++) Serial.printf(" %.0f", pull[i].rpm);

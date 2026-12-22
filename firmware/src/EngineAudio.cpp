@@ -445,6 +445,9 @@ void lopeLoad() {
         p.end();
     }
     Lope.pattern[16] = 0;
+    // same request: the recorded lope clip hands back by 1700 rpm, not 1500.
+    // A floor, not a save, so a truck with the old saved value moves up too.
+    if (Lope.grainHi < 1700.0f) Lope.grainHi = 1700.0f;
 }
 
 void EngineAudio::stopSlot(uint8_t slot) {
@@ -885,6 +888,11 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // falling to 52% at the bottom. That supersedes JK_BASE above. It is close
     // to plain rpm tracking of the recording (1800/1696 = 1.06, 1000/1696 = 0.59).
     float jkPitch = clampf(0.52f + (rpm - 1000.0f) * (0.51f / 800.0f), 0.50f, 1.08f);
+    // Mat 2026-12-21, after the street ratios + jake shift: "the jake is just
+    // too high pitch and too fast". Both keep the jake up near 1600-2000 rpm
+    // now, the top of this curve, where he used to hear it mostly lower. One
+    // trim over the whole curve, on the phone (Jake Pitch), instead of a guess.
+    jkPitch *= clampf(jakePitch, 0.40f, 1.30f);
     const float jkInc = fmaxf(rpm, 600.0f) * (3.0f / 60.0f) / DC_OUT_RATE;   // six cylinders: 3 releases a rev
     for (int i = 0; i < Pack.nJake; i++) {
         gJ[i] = ladderW(Pack.jake, Pack.nJake, rpm, i) * jakeLvl * volJake;
@@ -1190,10 +1198,22 @@ void IRAM_ATTR EngineAudio::render(int16_t *out, size_t frames) {
     // eased over ~0.25 s so it never steps.
     static float lopeLoadK = 1.0f;
     {
-        const float want = clampf((0.55f - Engine.throttleIn()) / 0.35f, 0.0f, 1.0f);
+        // 2026-12-21, Mat: "make the lope a little more into the rev range".
+        // Was full to 20% stick, gone by 55%. Now that the stick sets the revs
+        // (55% stick = ~1500 rpm in neutral) that cut the lope off right there.
+        // Full to 30%, gone by 70% (~1700 rpm).
+        const float want = clampf((0.70f - Engine.throttleIn()) / 0.40f, 0.0f, 1.0f);
         lopeLoadK += (want - lopeLoadK) * fminf(1.0f, blockDt / 0.25f);
     }
-    const float lopeA = Engine.pulseLopeAmt() * Engine.fuelOnK() * lopeLoadK;
+    // THE LOPE KEEPS GOING WHEN YOU LIFT (Mat 2026-12-21: "when decelerating it
+    // stops the lope and plays regular idle and its off putting"). It was
+    // multiplied by fuelOnK, which goes to 0 on ANY overrun fuel cut - so every
+    // lift dropped to the plain loops until the revs were back near idle, then
+    // the lope cut back in. Only the JAKE silences it now (no lope on the jake
+    // is deliberate), eased over ~0.12 s each way.
+    static float lopeJakeK = 1.0f;
+    lopeJakeK += ((Engine.jakeEngaged() ? 0.0f : 1.0f) - lopeJakeK) * fminf(1.0f, blockDt / 0.12f);
+    const float lopeA = Engine.pulseLopeAmt() * lopeJakeK * lopeLoadK * Engine.lopeDriveK();
     // LIMITER POPS ARE A BIG-PLUNGER THING (Mat: "the limiter should only pop
     // with the big plungers, all others should rest"). Every other injector
     // just rests on the governor: no pops, no chop.

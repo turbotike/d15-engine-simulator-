@@ -83,13 +83,23 @@ no laptop needed after the first flash.
   that at idle (see [the lope track](#optional-lope-track-lopeidlewav)).
 
 ### The truck
-- **10-speed transmission** with realistic shift timing. Downshifts have a neutral
-  blip and upshifts are spread so they never sound metronomic. It holds gears
-  while the jake is on, and you get neutral and reverse with a backup beeper.
+- **10-speed transmission, geared for a model.** A real 10-speed's first three
+  gears are over by 10 mph, and a 1/14 truck crosses that in under a second, so
+  they only ever sounded like a burst of shifts. The street box keeps ten gears
+  but first is tall and the rest are evenly spread, so every gear gets heard.
+  Downshifts have a neutral blip, upshifts hang for a moment before the revs
+  fall, and no two shifts are timed quite the same. Neutral and reverse with a
+  backup beeper. Race mode keeps the real 10-speed ratios.
+- **The stick sets the revs, in gear the same as in neutral.** Hold part stick
+  and the engine climbs to that rpm and stays there in the gear it is in. Push
+  toward the top of the stick, the revs reach about 2000 and it shifts. The
+  engine never gets more fuel than the stick asks for, so a light touch is a
+  light pull, and a built engine still pulls harder because its full fuel is
+  more fuel.
+- **Jake shifting.** With the jake switch on, every upshift fires the jake
+  between gears: lift, a short bark, next gear, in about a third of a second.
 - **Power you can see on the ground.** Floor it and a built engine **skips gears**:
-  a mid build jumps two at a time through the low gears, a full build three at a
-  time with fast shifts. Third to top gear takes about a third less time on a
-  big build than the same truck shifting every gear.
+  a mid build jumps two at a time, a full build three at a time with fast shifts.
 - **Clutch** with torque coupling and heat fade.
 - **Weight that matters.** Trailer load setting from bobtail to heavy haul, and
   aero and rolling drag. *Full Stop Time* sets how hard full brakes stop it. *Reverse Top Speed* sets how fast it backs up.
@@ -387,7 +397,7 @@ real thing, add a recording of your engine actually loping:
 - At power-up the board cuts the recording at the quiet point between swells and
   levels it against the idle loops. While the engine lopes it plays the swells
   in a random order, pitched with rpm, so it never sounds looped. It takes over
-  the idle and hands back to the normal loops by 1500 rpm.
+  the idle and hands back to the normal loops by 1700 rpm.
 - Optional manifest line `lopeidle <rpm> lopeidle.wav` gives the rpm the
   recording idles at. Without it the file plays at its recorded speed at a warm
   idle (680 rpm).
