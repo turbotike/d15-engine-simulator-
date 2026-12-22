@@ -620,6 +620,7 @@ const sections = [
  ]},
  { id:'enginesim', icon:'&#x1F69B;', title:'Truck Load & Driving Feel', settings:[
    {key:'trailerLoad',label:'Trailer Load',min:0,max:3,step:1,desc:'What the truck is hauling. Heavier loads pull slower, lug harder and rev higher through the gears.'},
+   {key:'shiftRpm',label:'Shift Point',min:1300,max:2050,step:10,unit:' rpm',desc:'The revs the gearbox shifts up at. Lower it and the truck short-shifts: it takes the next gear sooner and with less stick. Raise it and it winds each gear out. A built engine floored still winds right out. Not used in race mode.'},
    {key:'fullStopTime',label:'Full Stop Time',min:0,max:3,step:0.1,unit:' s',desc:'How many seconds FULL brakes take to stop the truck from the speed it was doing. 0 = instant stop. Lighter braking adds up to 2 s so a dab is never a slam. The clutch goes in below 10 mph so the engine drops to idle.'},
    {key:'throttleExpo',label:'Brake Expo',min:0,max:100,step:5,unit:'%',desc:'Softens the first part of the brake so a light push brakes gently and full stick is still full brake. 0 = straight line. The throttle is always straight - this does not touch it.'},
    {key:'revSpeed',label:'Reverse Top Speed',min:10,max:100,step:5,unit:'%',desc:'How fast it backs up at full stick. Lower it for slow, careful reversing under a trailer.'}

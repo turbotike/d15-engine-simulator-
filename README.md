@@ -161,8 +161,8 @@ What that means when you drive it:
 - **The stick sets how hard the engine works, and how high it revs.** It behaves
   in gear exactly the way it does in neutral. Hold the stick part way and the
   revs climb to that point and stay there, in whatever gear the truck is in.
-  Push toward the top of the stick, the revs reach about 2000 and the box takes
-  the next gear.
+  Push toward the top of the stick, the revs reach the shift point (about 2000,
+  and you can move it) and the box takes the next gear.
 - **The engine never gets more fuel than the stick asks for.** Half stick is
   half fuel. A light touch is a light pull, in every gear.
 - **The motor follows the truck, not your thumb.** The sim works out a road speed
@@ -179,6 +179,20 @@ What that means when you drive it:
   air brakes. *Brake Expo* softens the first part of it.
 - **Reverse is simpler.** There the truck's speed follows the stick directly, up
   to *Reverse Top Speed*.
+
+**A faster motor does not make the truck accelerate faster.** The engine in the
+sim decides how quickly the truck gets up to speed; the motor only decides how
+fast the real truck is going at each point. A stock engine floored still builds
+speed slowly, one gear at a time, and a built one still rips through them. Fit
+a faster motor and both end up going faster, but the stock one still takes its
+time getting there.
+
+**Shift Point** (SETUP → Truck Load & Driving Feel) sets the revs the gearbox
+shifts up at, from 1300 to 2050 rpm. Lower it and the truck short-shifts: it
+takes the next gear sooner and with less stick, like a driver lugging a load.
+Raise it and it winds each gear out. The downshift point follows it. A built
+engine with the stick pinned still winds right out, and race mode keeps its own
+shift point.
 
 Two settings match it to your truck (SETUP → Receiver, Throttle & Motor):
 

@@ -445,6 +445,12 @@ public:
     // it barks and pulls the revs down to the next gear quicker, so the change
     // is shorter. The stick can stay where it is - the shift is the lift.
     bool     jakeShift() const { return g_jakeShift; }
+    // SHIFT POINT (Mat 2026-12-21: "it needs a shift point slider so you can
+    // tell it when to shift"). The rpm the street box upshifts at; each change
+    // still lands a little either side of it, like a driver. Lower = it
+    // short-shifts and you need less stick to get a gear; the downshift point
+    // follows it down so the box cannot hunt. Race mode keeps its own 2080.
+    float    shiftRpm = 1930.0f;
     // NO LOPE ROLLING DOWN THE ROAD (Mat 2026-12-21: "when loping while driving
     // its still wavy, i like it in reverse and neutral"). 1 = lope as tuned,
     // 0 = none. Full in neutral, in reverse and stopped in Drive; fades out

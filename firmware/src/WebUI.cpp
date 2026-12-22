@@ -239,6 +239,7 @@ static_assert(WEB2_EE_ADDR + 2 + NKNOB2 * 4 <= 500, "WEB2 block runs into the pa
 // setting that was never saved simply keeps its default.
 static Knob KNOBS3[] = {
     { "_spare",   &g_retiredKnob[7], -1e6f, 1e6f, 1.0f },   // keeps the table non-empty (soft range removed 2026-12-21 at Mat's request)
+    { "shiftRpm", &Engine.shiftRpm, 1300.0f, 2050.0f, 1.0f },   // 2026-12-21: street upshift rpm
 };
 static const int NKNOB3 = sizeof(KNOBS3) / sizeof(KNOBS3[0]);
 static void knobs3Load() {

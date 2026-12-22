@@ -1742,6 +1742,11 @@ g_gear = tgt; g_manReq = g_gear; shiftTo = 0; shifting = false;
         // Stays inside the hunt rules above: (1100+35+250)*1.37 = 1897 < the
         // 1930 upshift floor, and 2020+100 is clamped under the limiter chop.
         float upPoint = g_upPoint;
+        if (!g_raceMode) {
+            upPoint += clampf(shiftRpm, 1300.0f, 2050.0f) - UPSHIFT_CENTRE;      // the Shift Point setting
+            // a downshift must land well under the upshift point, or it shifts straight back
+            dnPoint = fminf(dnPoint, (upPoint - 120.0f) / 1.30f);
+        }
         // floored in the upper power ranges: wind it right out, so a two-gear
         // jump (ratio 1.88) still lands at ~1090 rpm instead of under 1000
         if (!g_raceMode && g_throttle > 0.90f && powerLevel() > 0) upPoint = fmaxf(upPoint, 2050.0f);
