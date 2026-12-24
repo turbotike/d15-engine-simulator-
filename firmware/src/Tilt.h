@@ -46,6 +46,7 @@ public:
 
 private:
     bool     _ok = false, _over = false;
+    bool     _lsm = false;          // true = on-board LSM6DS3TR-C, false = GY-521 / MPU-6050 module
     uint32_t _lastUs = 0, _overMs = 0;
     float    _g[3] = {0, 0, 1};    // fused gravity direction, board axes
     float    _bias[3] = {0, 0, 0}; // gyro bias, rad/s

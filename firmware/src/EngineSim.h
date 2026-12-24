@@ -118,9 +118,15 @@ public:
     // ---- manual transmission mode (PS4 full-manual) ----
     void  setManual(bool on)          { g_manual = on; }
     void  setTrailer(bool on)         { g_trailer = on; g_loadMass = on ? 42000.0f : 8000.0f; }
-    // UI's Trailer Load is 0-3, not a flag: empty / light / heavy / lowboy
+    // Seconds out of gear on a jake shift, after the 0.12 s hang. FIXED, no
+    // slider. 0.20 was signed off on the bench 2026-12-21, then drove as "too
+    // fast" 12-23.
+    float jakeShiftGap = 0.32f;
+    // UI's Trailer Load is 0-3, not a flag: empty / light / heavy / heavy haul.
+    // The top one was a 42 t lowboy; Mat 2026-12-23: "make the low boy load
+    // heavy haul so the 3000hp tunes lug more they dont at all". Now 100 t.
     void  setLoadLevel(float lvl) {
-        static const float M[4] = { 8000.0f, 20000.0f, 32000.0f, 42000.0f };
+        static const float M[4] = { 8000.0f, 20000.0f, 32000.0f, 100000.0f };
         int i = (int)(lvl + 0.5f); if (i < 0) i = 0; if (i > 3) i = 3;
         g_loadMass = M[i]; g_trailer = (i > 0);
     }

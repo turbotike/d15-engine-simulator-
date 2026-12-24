@@ -55,6 +55,14 @@ static bool  bBeacon = false, bHaz = false, bFog = false, bRoof = false, bCabin 
 static int   bInd = 0;
 static uint16_t g_steerPwm = 1500;     // raw steering stick, for the servo output
 static bool  g_gestHaz = false;        // hazards latched by 3 taps to full right
+// LIGHT EVENT COUNTERS, kept across power-off (Preferences "ltdiag"). Mat
+// 2026-12-23: signals and lights "some times they act up or dont respond" -
+// only while driving, and the board loses power before USB can go in, so
+// anything counted in RAM is gone by the time it can be read. Key '?' prints
+// them. 0 light-chip resets, 1 failed chip writes, 2 hazard gestures,
+// 3 lights-next gestures, 4 double flicks, 5 battery hazards, 6 radio losses.
+static bool  g_parkHaz = false;        // 4-ways after 10 s in park, until the steering is touched
+static uint32_t g_ltEv[8] = {0,0,0,0,0,0,0,0};   // 7 = shift-switch beacon/hazard steps
 static uint8_t g_webLight = 0;         // LIGHT_NEXT / 3 taps full left: 0..4
 static bool  g_calLoaded = false, g_calOn = false;
 static float g_thrUp = 150.0f, g_thrDn = 150.0f;      // furthest travel seen each way, us past the deadband
@@ -139,6 +147,8 @@ static void diagDump() {
     for (int i = 0; i < LT_COUNT; i++) Serial.printf(" %s %u", LN[i], Lite.level8(i));
     Serial.printf(" | chip %s resets %lu wfail %lu aux1 %d aux2 %d", Lite.present() ? "ok" : "MISSING", (unsigned long)Lite.resets(), (unsigned long)Lite.writeFails(), (int)Cfg.aux1Func, (int)Cfg.aux2Func);
     Serial.printf("\n");
+    Serial.printf("[ltdiag] chip resets %lu, failed writes %lu, hazard gestures %lu, lights-next gestures %lu, double flicks %lu, battery hazards %lu, radio losses %lu, shift-switch light steps %lu\n",
+                  (unsigned long)g_ltEv[0], (unsigned long)g_ltEv[1], (unsigned long)g_ltEv[2], (unsigned long)g_ltEv[3], (unsigned long)g_ltEv[4], (unsigned long)g_ltEv[5], (unsigned long)g_ltEv[6], (unsigned long)g_ltEv[7]);
 }
 
 static void capBegin() {
@@ -247,6 +257,8 @@ static void benchKeys() {
         // the pre-rename "dieselcore" one (proves the one-time migration happened)
         // 'p' 'O' = jake pitch trim down / up 5% (RAM until Save on the page)
         case 'p': EngAudio.jakePitch = fmaxf(0.40f, EngAudio.jakePitch - 0.05f); Serial.printf("[snd] jake pitch %.0f%%\n", EngAudio.jakePitch * 100.0f); break;
+        case '#': Engine.jakeShiftGap = fmaxf(0.15f, Engine.jakeShiftGap - 0.04f); Serial.printf("[bench] jake shift gap %.2f s" "\n", Engine.jakeShiftGap); break;
+        case '/': Engine.jakeShiftGap = fminf(0.80f, Engine.jakeShiftGap + 0.04f); Serial.printf("[bench] jake shift gap %.2f s" "\n", Engine.jakeShiftGap); break;
         case 'O': EngAudio.jakePitch = fminf(1.30f, EngAudio.jakePitch + 0.05f); Serial.printf("[snd] jake pitch %.0f%%\n", EngAudio.jakePitch * 100.0f); break;
         // '+' = Truck Speed Match back to stock (100%) and SAVED
         case '+': Cfg.speedMatch = 100.0f; Web.saveAll(); Serial.println("[cfg] Truck Speed Match = 100 (saved)"); break;
@@ -646,7 +658,7 @@ static void readRc() {
         if (sh != g_shifted) { g_shifted = sh; Serial.printf("[shift] %s\n", sh ? "ON" : "off"); }
         else if (sh) {
             if (bHorn && !hornPrev) WebCtl.jakeCycle = true;
-            if (liteNow && !litePrev) { shAux = (shAux + 1) % 3; Serial.printf("[shift] aux %u\n", shAux); }
+            if (liteNow && !litePrev) { shAux = (shAux + 1) % 3; g_ltEv[7]++; Serial.printf("[shift] aux %u\n", shAux); }
         }
         hornPrev = bHorn; litePrev = liteNow;
         if (sh) bHorn = false;
@@ -680,7 +692,11 @@ static void readRc() {
         static bool ctrSeeded = false;
         if (!ctrSeeded && RC.active()) { ctrSeeded = true; if (fabsf((float)st - 1500.0f) < 150.0f) { ctrF = (float)st; holdAt = ctrF; } stillSince = now; }
         if (fabsf((float)st - holdAt) > 12.0f) { holdAt = (float)st; stillSince = now; }
-        else if (now - stillSince > 2000 && fabsf(holdAt - 1500.0f) < 150.0f) ctrF = holdAt;   // 150: a held turn that trips the blinker is always further out than this
+        // ...AND ONLY WHEN STOPPED. Moving, a long gentle bend held steady for
+        // 2 s was taken as the new centre: straight ahead then read as a turn
+        // the other way, so one blinker tripped on a small correction and would
+        // not cancel while the other needed nearly full lock.
+        else if (Engine.speedMph() < 0.5f && now - stillSince > 2000 && fabsf(holdAt - 1500.0f) < 150.0f) ctrF = holdAt;   // 150: a held turn that trips the blinker is always further out than this
         const int ctr = (int)(ctrF + 0.5f);
         // Which way is LEFT depends on the radio and its reverse switch (Mat:
         // "left on the thing is not left signal"), so it is a setting.
@@ -723,8 +739,15 @@ static void readRc() {
                     if (now - lastTap > 1200) taps = 0;
                     taps++; lastTap = now;
                     if (taps >= 3) {
-                        if (tapSide > 0) g_gestHaz = !g_gestHaz;
-                        else             WebCtl.lightNext = true;
+                        // MEASURED 2026-12-23, one drive on Mat's truck: the 3-taps-left
+                        // gesture fired 19 TIMES by accident. Each one raised the page's
+                        // light mode, and the radio's switch cannot turn off what the page
+                        // turned on - "it didnt work on the light switch after a while".
+                        // So: a truck with a light switch mapped does not get the lights
+                        // gesture at all, and the hazard gesture only counts at a standstill
+                        // (normal steering while driving is full of quick full-lock flicks).
+                        if (tapSide > 0) { if (Engine.speedMph() < 0.5f) { g_gestHaz = !g_gestHaz; g_ltEv[2]++; } }
+                        else if (Chan.of(CH_LIGHTS) == CM_UNUSED) { WebCtl.lightNext = true; g_ltEv[3]++; }
                         Serial.printf("[gesture] 3 taps %s -> %s\n", tapSide > 0 ? "right" : "left",
                                       tapSide > 0 ? (g_gestHaz ? "hazards ON" : "hazards OFF") : "lights next");
                         taps = 0;
@@ -733,6 +756,21 @@ static void readRc() {
             }
         } else {
             lastInd = 0;
+        }
+        // PARKED 10 s = 4-WAYS ON; TOUCH THE STEERING = OFF (Mat 2026-12-23: "if
+        // the truck is in park for like 10 seconds the 4ways come on and as soon
+        // as you touch the steering they go off"). "Touch" is the wheel moving
+        // 50 us from where it sat when park went on - not distance from centre,
+        // so a truck parked with the wheels turned still gets them. Once
+        // cancelled they stay off until it is parked again.
+        {
+            static uint32_t parkSince = 0; static float parkSt = 1500.0f; static bool parkCancel = false;
+            if (!Engine.parkBrake() || !RC.active()) { parkSince = 0; parkCancel = false; g_parkHaz = false; }
+            else {
+                if (!parkSince) { parkSince = now ? now : 1; parkSt = (float)st; }
+                if (fabsf((float)st - parkSt) > 50.0f) { g_parkHaz = false; parkCancel = true; }
+                else if (!parkCancel && now - parkSince >= 10000) g_parkHaz = true;
+            }
         }
         bInd = lastInd;
     }
@@ -1315,7 +1353,7 @@ void loop() {
         if (g_shifted) { }
         else if (!swOn && lpw > onAt + 40.0f) {
             swOn = true; uint32_t nowL = millis();
-            if (lastOnMs && nowL - lastOnMs < 800) { sel = (sel >= 4) ? 1 : sel + 1; lastOnMs = 0;
+            if (lastOnMs && nowL - lastOnMs < 800) { sel = (sel >= 4) ? 1 : sel + 1; lastOnMs = 0; g_ltEv[4]++;
                 Serial.printf("[lights] double flick -> mode %u\n", sel); }
             else lastOnMs = nowL;
         } else if (swOn && lpw < onAt - 40.0f) swOn = false;
@@ -1335,13 +1373,27 @@ void loop() {
     ls.braking  = braking;
     ls.reverse  = inReverse;
     ls.indicate = bInd;
-    ls.hazard   = bHaz || g_gestHaz || Batt.hazard();    // battery cutoff = hazards on
+    ls.hazard   = bHaz || g_gestHaz || g_parkHaz || Batt.hazard();    // battery cutoff = hazards on
     ls.fog      = bFog;
     ls.roof     = bRoof || lightMode >= 2;
     ls.beacon   = bBeacon || WebCtl.beacon;
     ls.cabin    = bCabin;
     ls.combinedRear = Cfg.combinedRearLights > 0.5f;
     Lite.update(ls, millis());
+    {   // light event counters -> flash, when one moved, at most every 5 s
+        static bool ld = false, bh = false, ra = false; static uint32_t base[2] = {0,0}, saved[8], lastSv = 0;
+        if (!ld) { ld = true; Preferences p; if (p.begin("ltdiag", true)) { p.getBytes("ev", g_ltEv, sizeof g_ltEv); p.end(); }
+                   base[0] = g_ltEv[0]; base[1] = g_ltEv[1]; memcpy(saved, g_ltEv, sizeof saved); }
+        g_ltEv[0] = base[0] + Lite.resets(); g_ltEv[1] = base[1] + Lite.writeFails();
+        if (Batt.hazard() && !bh) g_ltEv[5]++;
+        bh = Batt.hazard();
+        if (RC.everSaw() && !RC.active() && ra) g_ltEv[6]++;
+        ra = RC.active();
+        if (memcmp(saved, g_ltEv, sizeof saved) && millis() - lastSv > 5000) {
+            lastSv = millis(); memcpy(saved, g_ltEv, sizeof saved);
+            Preferences p; p.begin("ltdiag", false); p.putBytes("ev", g_ltEv, sizeof g_ltEv); p.end();
+        }
+    }
 
     // ---- wireless trailer: mirror what the truck's lamps are showing ----
     {

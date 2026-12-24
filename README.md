@@ -116,7 +116,8 @@ no laptop needed after the first flash.
 - **Lights:** headlights, tail and brake, reverse, front and rear indicators,
   hazards, side markers, cab light, beacon and two assignable AUX outputs (high
   beam, fog, roof bar, dedicated brake light, second beacon). Indicators by
-  holding the steering, and hazards by a steering gesture.
+  holding the steering. Hazards come on by themselves after 10 seconds in
+  park and go off when you touch the steering, or by a steering gesture.
 - **Upgradeable parts:** rods, pistons, turbo, intercooler and injectors, three tiers
   each. **The parts decide the horsepower**: about 600 hp stock, 1500 hp on
   the middle parts and 3000+ hp on the top parts.
@@ -766,7 +767,7 @@ reacting to, and each servo's position (red when it hits the travel limit).
 | Headlights | On with the lights switch |
 | Tail / brake | Tail at marker level, full on the brake (unless an AUX is set as a dedicated brake light) |
 | Reverse | In reverse |
-| Indicators | Front and rear separately. **Hold full steering lock** to signal that way; a steering gesture toggles **hazards** |
+| Indicators | Front and rear separately. **Hold full steering lock** to signal that way; **hazards** come on after 10 s in park and go off when you move the steering; with the truck stopped, three quick taps to full lock one way also toggles them |
 | Side markers | Running lights |
 | Cab light | Interior |
 | Beacon | Rotating-beacon effect |

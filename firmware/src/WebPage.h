@@ -717,7 +717,7 @@ function paintRange(inp){var min=+inp.min||0,max=+inp.max||100,v=+inp.value||0;
 
 function formatValue(s,val){
  if(s.opts)return s.opts[parseInt(val)]||s.opts[0];
- if(s.key==='trailerLoad'){return ['Empty','Van Trailer','Step Deck','Lowboy'][parseInt(val)]||'Empty';}
+ if(s.key==='trailerLoad'){return ['Empty','Van Trailer','Step Deck','Heavy Haul'][parseInt(val)]||'Empty';}
  if(s.step<1)return parseFloat(val).toFixed(s.step<0.1?2:1)+(s.unit||'');
  if(s.key==='autoShutdownTime'){var m=Math.floor(val/60000),sec=Math.floor((val%60000)/1000);return m+'m '+sec+'s';}
  if(['escRampUpTime','escRampDownTime','decelMinAccelTime','airDryMinInterval','airDryMaxInterval'].indexOf(s.key)>=0)return (val/1000).toFixed(1)+'s';

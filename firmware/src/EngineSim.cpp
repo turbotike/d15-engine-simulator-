@@ -1460,6 +1460,9 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
             // ...after the same hang as a plain shift (Mat: "now do that with the
             // jake shifting"): he lifts, the revs sit for 0.12 s, THEN the jake
             // comes on and pulls them down. 0.12 + 0.20 = a 0.32 s change.
+            // Mat 2026-12-23, after driving it: "put the jake back on but it is
+            // shifting too fast with the jake or somthing". Still on; the gap is
+            // longer now (jakeShiftGap, EngineSim.h).
             g_jakeShift = shifting && shiftTo > g_gear && g_jakeAmt > 0.3f && !g_raceMode && !g_manual
                           && g_shiftEl >= 0.12f;
             {   float want = 1.0f;   // the no-lope-while-rolling gate is OFF (Mat 2026-12-21 late: "remove the roling thing") - it lopes in Drive again
@@ -1606,7 +1609,10 @@ void EngineSim::update(float dt, float throttle01, bool inDrive, bool inReverse,
                 shiftTimer  -= dt;
                 // Mat: "the jake shifts take too long, its just a couple braps".
                 // 0.45 s was still a pause; a jake shift is out, brap-brap, in.
-                if (g_jakeShift && neutralTimer > 0.20f) neutralTimer = 0.20f;
+                // 2026-12-23: 0.20 s drove as "shifting too fast with the jake".
+                // jakeShiftGap, picked by ear on the bench (keys # and /).
+                {   const float gap = clampf(jakeShiftGap, 0.15f, 0.80f);
+                    if (g_jakeShift && neutralTimer > gap) neutralTimer = gap; }
                 if (neutralTimer > 0.0f) neutralTimer -= dt;
 
                 // ENGAGE ONLY WHEN THE DRIVER WOULD ACTUALLY HAVE THE LEVER IN.
